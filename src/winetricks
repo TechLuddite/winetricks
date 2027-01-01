@@ -19874,20 +19874,34 @@ winetricks_misc_exe()
 
 winetricks_stats_save()
 {
-    # Save opt-in status
-    if test "${WINETRICKS_STATS_REPORT}"; then
-        if test ! -d "${W_CACHE}"; then
-            w_try_mkdir "${W_CACHE}"
-        fi
-        echo "${WINETRICKS_STATS_REPORT}" > "${W_CACHE}"/track_usage
+    if test ! "${WINETRICKS_STATS_REPORT}"; then
+        return
+    fi
+
+    w_try_mkdir "${WINETRICKS_CONFIG}"
+    if test "${WINETRICKS_STATS_REPORT}" = 0; then
+        # Remember the opt-out even if the legacy cache is read-only.
+        : > "${WINETRICKS_CONFIG}/track_usage_disabled" || w_die "Cannot save telemetry opt-out in ${WINETRICKS_CONFIG}"
+        w_try rm -f "${WINETRICKS_CONFIG}/track_usage"
+        rm -f "${W_CACHE}/track_usage" || w_warn "Cannot remove legacy telemetry preference in ${W_CACHE}"
+    else
+        printf '%s\n' "${WINETRICKS_STATS_REPORT}" > "${WINETRICKS_CONFIG}/track_usage" ||
+            w_die "Cannot save telemetry preference in ${WINETRICKS_CONFIG}"
+        w_try rm -f "${WINETRICKS_CONFIG}/track_usage_disabled"
     fi
 }
 
 winetricks_stats_init()
 {
     # Load opt-in status if not already set by a command-line option
-    if test ! "${WINETRICKS_STATS_REPORT}" && test -f "${W_CACHE}"/track_usage; then
-        WINETRICKS_STATS_REPORT=$(cat "${W_CACHE}"/track_usage)
+    if test ! "${WINETRICKS_STATS_REPORT}"; then
+        if test -f "${WINETRICKS_CONFIG}/track_usage"; then
+            WINETRICKS_STATS_REPORT=$(cat "${WINETRICKS_CONFIG}/track_usage")
+        elif test -f "${WINETRICKS_CONFIG}/track_usage_disabled"; then
+            WINETRICKS_STATS_REPORT=0
+        elif test -f "${W_CACHE}/track_usage"; then
+            WINETRICKS_STATS_REPORT=$(cat "${W_CACHE}/track_usage")
+        fi
     fi
 
     if test ! "${WINETRICKS_STATS_REPORT}"; then
@@ -20240,7 +20254,7 @@ execute_command()
 }
 
 if ! test "${WINETRICKS_LIB}"; then
-    # If user opted out, save that preference now.
+    # Save any telemetry preference supplied on the command line.
     winetricks_stats_save
 
     # If user specifies menu on command line, execute that command, but don't commit to command-line mode
