@@ -977,6 +977,10 @@ w_try_regedit64()
         *) unset cmdc ;;
     esac
 
+    if [ "${W_PLATFORM}" != "windows_cmd" ] && [ -z "${WINE64}" ]; then
+        w_die "WINE64 is not set; cannot run 64-bit regedit.exe. Set WINE64 to a 64-bit wine executable."
+    fi
+
     # shellcheck disable=SC2086
     w_try "${WINE64}" ${cmdc} "C:\\windows\\regedit.exe" ${W_OPT_UNATTENDED:+/S} "$@"
 }
@@ -988,6 +992,10 @@ w_try_regsvr32()
 
 w_try_regsvr64()
 {
+    if [ "${W_PLATFORM}" != "windows_cmd" ] && [ -z "${WINE64}" ]; then
+        w_die "WINE64 is not set; cannot run 64-bit regsvr32.exe. Set WINE64 to a 64-bit wine executable."
+    fi
+
     w_try "${WINE64}" "${W_SYSTEM64_DLLS_WIN64}\\regsvr32.exe" ${W_OPT_UNATTENDED:+/S} "$@"
 }
 
@@ -1161,6 +1169,23 @@ w_pathconv()
 w_expand_env()
 {
     winetricks_early_wine_arch cmd.exe /c "chcp 65001 > nul & echo %$1%"
+}
+
+# Check whether a command name or path resolves to an executable file
+winetricks_is_executable()
+{
+    _W_exec_cmd="$1"
+    if [ -z "${_W_exec_cmd}" ]; then
+        unset _W_exec_cmd
+        return 1
+    fi
+    _W_exec_resolved="$(command -v "${_W_exec_cmd}" 2>/dev/null || true)"
+    if [ -n "${_W_exec_resolved}" ] && [ -f "${_W_exec_resolved}" ] && [ -x "${_W_exec_resolved}" ]; then
+        unset _W_exec_cmd _W_exec_resolved
+        return 0
+    fi
+    unset _W_exec_cmd _W_exec_resolved
+    return 1
 }
 
 # Determine what architecture a binary file is built for, silently continue in case of failure.
@@ -4710,34 +4735,82 @@ winetricks_set_wineprefix()
             _W_wow64_style="classic"
         fi
 
-        # Probably need fancier handling/checking, but for a basic start:
-        # Note 'wine' may be named 'wine-stable'/'wine-staging'/etc.):
+        # Note 'wine' may be named 'wine-stable'/'wine-staging'/'wine-10.0'/etc.:
         # WINE64 = wine64, available on 64-bit prefixes
         # WINE_ARCH = the native wine for the prefix (wine for 32-bit or new wow mode, wine64 for classic wow mode)
         # WINE_MULTI = generic wine, new name
         if [ -n "${WINE64}" ]; then
+            if ! winetricks_is_executable "${WINE64}"; then
+                w_warn "WINE64 is ${WINE64}, which is neither on the path nor an executable file; ignoring."
+                WINE64=""
+            fi
+        fi
+
+        if [ -n "${WINE64}" ]; then
             true
         elif [ "${_W_wow64_style}" = "new" ]; then
             WINE64="${WINE}"
-        elif [ "${WINE%??}64" = "${WINE}" ]; then
+        elif [ "${_W_wine_binary_arch}" = "x86_64" ] || [ "${_W_wine_binary_arch}" = "aarch64" ] || [ "${_W_wine_binary_arch}" = "arm64" ]; then
             WINE64="${WINE}"
-        elif command -v "${WINE}64" >/dev/null 2>&1; then
-            WINE64="${WINE}64"
         else
-            if [ -x "${WINEBOOT_BIN}" ]; then
-                WINE_BINDIR="$(dirname "$(${READLINK_F} "${WINEBOOT_BIN}" 2>/dev/null)" 2>/dev/null)"
-                if [ -x "${WINE_BINDIR}/wine64" ]; then
+            case "$(basename "${WINE}")" in
+                *64|wine64*)
+                    WINE64="${WINE}"
+                    ;;
+            esac
+
+            if [ -z "${WINE64}" ] && winetricks_is_executable "${WINE}64"; then
+                WINE64="${WINE}64"
+            fi
+
+            if [ -z "${WINE64}" ]; then
+                # Handle case where wine binaries (or binary wrappers) have a suffix (e.g. wine-10.0 -> wine64-10.0)
+                case "${WINE}" in
+                    */*)
+                        _W_wine64_dir="$(dirname "${WINE}")"
+                        if [ "${_W_wine64_dir}" = "/" ]; then
+                            _W_wine64_candidate="/$(basename "${WINE}" | sed 's/^wine/wine64/')"
+                        else
+                            _W_wine64_candidate="${_W_wine64_dir}/$(basename "${WINE}" | sed 's/^wine/wine64/')"
+                        fi
+                        unset _W_wine64_dir
+                        ;;
+                    *)
+                        _W_wine64_candidate="$(basename "${WINE}" | sed 's/^wine/wine64/')"
+                        ;;
+                esac
+                if [ "${_W_wine64_candidate}" != "${WINE}" ] && winetricks_is_executable "${_W_wine64_candidate}"; then
+                    WINE64="${_W_wine64_candidate}"
+                fi
+                unset _W_wine64_candidate
+            fi
+
+            if [ -z "${WINE64}" ]; then
+                if [ -z "${WINE_BINDIR}" ] && [ -x "${WINEBOOT_BIN}" ]; then
+                    _W_wineboot_target="$(${READLINK_F} "${WINEBOOT_BIN}" 2>/dev/null || true)"
+                    if [ -n "${_W_wineboot_target}" ]; then
+                        WINE_BINDIR="$(dirname "${_W_wineboot_target}" 2>/dev/null)"
+                    fi
+                    unset _W_wineboot_target
+                fi
+                if [ -n "${WINE_BINDIR}" ] && [ -f "${WINE_BINDIR}/wine64" ] && [ -x "${WINE_BINDIR}/wine64" ]; then
                     # Workaround case where wine is in path, but wine64 is only in Wine's bindir
                     WINE64="${WINE_BINDIR}/wine64"
                 fi
-            else
-                # Handle case where wine binaries (or binary wrappers) have a suffix
-                WINE64="$(dirname "${WINE}")/"
-                [ "${WINE64}" = "./" ] && WINE64=""
-                WINE64="${WINE64}$(basename "${WINE}" | sed 's/^wine/wine64/')"
+            fi
+
+            if [ -z "${WINE64}" ]; then
+                case "${_W_wine_binary_arch}" in
+                    i386|aarch32)
+                        w_warn "Unable to find wine64 for 32-bit ${WINE}; 64-bit commands may fail. Set WINE64 if it is installed under another name."
+                        ;;
+                    *)
+                        WINE64="${WINE}"
+                        ;;
+                esac
             fi
         fi
-        WINE_ARCH="${WINE64}"
+        WINE_ARCH="${WINE64:-${WINE}}"
         WINE_MULTI="${WINE}"
         W_ARCH=win64
 

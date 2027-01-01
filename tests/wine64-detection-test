@@ -1,0 +1,508 @@
+#!/bin/sh
+# Unit tests for WINE64 detection and fallback (issue #2509)
+#
+# Uses synthetic executable stubs in a temporary PATH/WINEPREFIX only.
+# Never invokes real wine or opens GUI windows.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+WINETRICKS="${REPO_ROOT}/src/winetricks"
+
+if [ ! -f "${WINETRICKS}" ]; then
+    echo "FAIL: ${WINETRICKS} not found" >&2
+    exit 1
+fi
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/winetricks-wine64-test.XXXXXXXX")"
+trap 'rm -rf "${TMP_ROOT}"' EXIT
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    WINETRICKS_SH="bash --posix"
+else
+    WINETRICKS_SH="sh"
+fi
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+# Create a synthetic executable stub whose byte 0x12 matches winetricks_get_file_arch():
+#   x86_64  -> 0x3e ('>')
+#   i386    -> 0x03 (ETX)
+#   unknown -> 0x72 ('r', plain wrapper comment)
+make_wine_stub()
+{
+    _stub_path="$1"
+    _stub_arch="$2"
+
+    mkdir -p "$(dirname "${_stub_path}")"
+    case "${_stub_arch}" in
+        x86_64)
+            printf '#!/bin/sh\n# 123456>\n' > "${_stub_path}"
+            ;;
+        i386)
+            printf '#!/bin/sh\n# 123456\003\n' > "${_stub_path}"
+            ;;
+        unknown)
+            printf '#!/bin/sh\n# wrapper script\n' > "${_stub_path}"
+            ;;
+        *)
+            echo "FAIL: unsupported stub arch: ${_stub_arch}" >&2
+            exit 1
+            ;;
+    esac
+
+    cat <<'EOF' >> "${_stub_path}"
+if [ -n "${TEST_LOG_FILE:-}" ]; then
+    printf '%s|%s\n' "$0" "$*" >> "${TEST_LOG_FILE}"
+fi
+case "${1:-}" in
+    --version)
+        echo "wine-10.0"
+        exit 0
+        ;;
+    cmd|cmd.exe)
+        shift
+        if [ "${1:-}" = "/c" ]; then
+            shift
+        fi
+        case "$*" in
+            *"echo init"*)
+                echo "init"
+                ;;
+            *"%ProgramFiles%"*|*"%ProgramW6432%"*)
+                echo 'C:\Program Files'
+                ;;
+            *"%CommonProgramFiles(x86)%"*)
+                echo 'C:\Program Files (x86)\Common Files'
+                ;;
+            *"%CommonProgramW6432%"*)
+                echo 'C:\Program Files\Common Files'
+                ;;
+            *"%AppData%"*)
+                echo 'C:\users\tester\AppData\Roaming'
+                ;;
+            *)
+                echo "ok"
+                ;;
+        esac
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+EOF
+    chmod +x "${_stub_path}"
+}
+
+make_wineserver_stub()
+{
+    _stub_path="$1"
+    _stub_arch="$2"
+
+    mkdir -p "$(dirname "${_stub_path}")"
+    case "${_stub_arch}" in
+        x86_64)
+            printf '#!/bin/sh\n# 123456>\nexit 0\n' > "${_stub_path}"
+            ;;
+        i386)
+            printf '#!/bin/sh\n# 123456\003\nexit 0\n' > "${_stub_path}"
+            ;;
+        unknown)
+            printf '#!/bin/sh\n# wrapper script\nexit 0\n' > "${_stub_path}"
+            ;;
+        *)
+            echo "FAIL: unsupported stub arch: ${_stub_arch}" >&2
+            exit 1
+            ;;
+    esac
+    chmod +x "${_stub_path}"
+}
+
+make_prefix64()
+{
+    _pfx="$1"
+    mkdir -p "${_pfx}/drive_c/windows/system32"
+    mkdir -p "${_pfx}/drive_c/windows/syswow64"
+    mkdir -p "${_pfx}/drive_c/windows/temp"
+    mkdir -p "${_pfx}/dosdevices"
+    ln -s ../drive_c "${_pfx}/dosdevices/c:"
+}
+
+make_inspect_verb()
+{
+    _verb_path="$1"
+    _mode="${2:-regedit}"
+    cat <<'EOF' > "${_verb_path}"
+w_metadata inspect_wine64 settings \
+    title="Inspect WINE64 resolution"
+
+load_inspect_wine64()
+{
+    printf 'RESULT_WINE=%s\n' "${WINE}"
+    printf 'RESULT_WINE64=%s\n' "${WINE64}"
+    printf 'RESULT_WINE_ARCH=%s\n' "${WINE_ARCH}"
+    printf 'RESULT_WINE_MULTI=%s\n' "${WINE_MULTI}"
+    printf 'RESULT_WOW64_STYLE=%s\n' "${_W_wow64_style}"
+EOF
+    if [ "${_mode}" = "regedit" ]; then
+        cat <<'EOF' >> "${_verb_path}"
+    w_try_regedit test.reg
+EOF
+    elif [ "${_mode}" = "regedit64" ]; then
+        cat <<'EOF' >> "${_verb_path}"
+    w_try_regedit64 test.reg
+EOF
+    fi
+    cat <<'EOF' >> "${_verb_path}"
+}
+EOF
+}
+
+extract_field()
+{
+    _file="$1"
+    _key="$2"
+    sed -n "s/^${_key}=//p" "${_file}" | tail -n 1
+}
+
+assert_eq()
+{
+    _case="$1"
+    _label="$2"
+    _expected="$3"
+    _actual="$4"
+    if [ "${_expected}" != "${_actual}" ]; then
+        printf 'FAIL [%s]: %s: expected "%s", got "%s"\n' "${_case}" "${_label}" "${_expected}" "${_actual}" >&2
+        return 1
+    fi
+    return 0
+}
+
+run_case()
+{
+    _case_name="$1"
+    _case_dir="${TMP_ROOT}/${_case_name}"
+    _bin_dir="${_case_dir}/bin"
+    _home_dir="${_case_dir}/home"
+    _pfx_dir="${_case_dir}/prefix"
+    _verb_file="${_case_dir}/inspect_wine64.verb"
+    _out_file="${_case_dir}/output.txt"
+    _log_file="${_case_dir}/invocations.log"
+
+    mkdir -p "${_bin_dir}" "${_home_dir}"
+    make_prefix64 "${_pfx_dir}"
+    : > "${_log_file}"
+
+    _setup_fn="$2"
+    _check_fn="$3"
+
+    # Default env for case; _setup_fn may override TEST_WINE, TEST_WINE64, TEST_WINESERVER, TEST_VERB_MODE, TEST_EXPECT_RC
+    TEST_WINE=""
+    TEST_WINE64=""
+    TEST_WINESERVER=""
+    TEST_VERB_MODE="regedit"
+    TEST_EXPECT_RC=0
+
+    "${_setup_fn}" "${_case_dir}" "${_bin_dir}"
+
+    make_inspect_verb "${_verb_file}" "${TEST_VERB_MODE}"
+
+    _rc=0
+    (
+        export PATH="${_bin_dir}:/usr/bin:/bin"
+        export HOME="${_home_dir}"
+        export XDG_CACHE_HOME="${_case_dir}/cache"
+        export XDG_CONFIG_HOME="${_case_dir}/config"
+        export WINEPREFIX="${_pfx_dir}"
+        export DISPLAY=""
+        export WINETRICKS_LATEST_VERSION_CHECK="disabled"
+        unset WINETRICKS_SUPER_QUIET || true
+        export TEST_LOG_FILE="${_log_file}"
+        if [ -n "${TEST_WINE}" ]; then
+            export WINE="${TEST_WINE}"
+        else
+            unset WINE || true
+        fi
+        if [ -n "${TEST_WINE64}" ]; then
+            export WINE64="${TEST_WINE64}"
+        else
+            unset WINE64 || true
+        fi
+        if [ -n "${TEST_WINESERVER}" ]; then
+            export WINESERVER="${TEST_WINESERVER}"
+        else
+            unset WINESERVER || true
+        fi
+        # shellcheck disable=SC2086
+        ${WINETRICKS_SH} "${WINETRICKS}" -q "${_verb_file}"
+    ) > "${_out_file}" 2>&1 || _rc=$?
+
+    _ok=0
+    if [ "${_rc}" -ne "${TEST_EXPECT_RC}" ]; then
+        printf 'FAIL [%s]: expected exit code %s, got %s\n' "${_case_name}" "${TEST_EXPECT_RC}" "${_rc}" >&2
+        _ok=1
+    fi
+
+    if [ "${_ok}" -eq 0 ]; then
+        if ! "${_check_fn}" "${_case_name}" "${_case_dir}" "${_bin_dir}" "${_out_file}" "${_log_file}"; then
+            _ok=1
+        fi
+    fi
+
+    if [ "${_ok}" -eq 0 ]; then
+        printf 'PASS [%s]\n' "${_case_name}"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        printf -- '--- output for [%s] ---\n' "${_case_name}" >&2
+        cat "${_out_file}" >&2
+        printf -- '--- invocations for [%s] ---\n' "${_case_name}" >&2
+        cat "${_log_file}" >&2
+        printf -- '-----------------------\n' >&2
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+}
+
+# Case 1a: WINE=wine-10.0 (64-bit new-WoW64, no wine64-10.0) + 64-bit wineserver
+setup_versioned_new_wow64()
+{
+    make_wine_stub "$2/wine-10.0" x86_64
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine-10.0"
+}
+check_versioned_new_wow64()
+{
+    assert_eq "$1" "WINE64" "wine-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine-10.0" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine-10.0|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 1b: WINE=wine-10.0 (64-bit new-WoW64, no wine64-10.0) + wrapper wineserver (unknown arch)
+setup_versioned_64bit_wrapper_server()
+{
+    make_wine_stub "$2/wine-10.0" x86_64
+    make_wineserver_stub "$2/wineserver" unknown
+    TEST_WINE="wine-10.0"
+}
+check_versioned_64bit_wrapper_server()
+{
+    assert_eq "$1" "WINE64" "wine-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine-10.0" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine-10.0|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 1c: WINE=wine-10.0 (wrapper script, unknown arch, no wine64-10.0) + 64-bit wineserver
+setup_versioned_wrapper_no_wine64()
+{
+    make_wine_stub "$2/wine-10.0" unknown
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine-10.0"
+}
+check_versioned_wrapper_no_wine64()
+{
+    assert_eq "$1" "WINE64" "wine-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine-10.0" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine-10.0|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 1d: WINE=wine-10.0 (wrapper script, no wine64-10.0) + wineboot exists (no wine64 in bindir)
+setup_versioned_wrapper_with_wineboot()
+{
+    make_wine_stub "$2/wine-10.0" unknown
+    make_wineserver_stub "$2/wineserver" x86_64
+    printf '#!/bin/sh\nexit 0\n' > "$2/wineboot"
+    chmod +x "$2/wineboot"
+    TEST_WINE="wine-10.0"
+}
+check_versioned_wrapper_with_wineboot()
+{
+    assert_eq "$1" "WINE64" "wine-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine-10.0" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine-10.0|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 2a: WINE=/path/to/wine-10.0 (32-bit classic) with sibling /path/to/wine64-10.0
+setup_versioned_path_with_sibling()
+{
+    _opt_bin="$1/opt-wine/bin"
+    make_wine_stub "${_opt_bin}/wine-10.0" i386
+    make_wine_stub "${_opt_bin}/wine64-10.0" x86_64
+    make_wineserver_stub "${_opt_bin}/wineserver" x86_64
+    TEST_WINE="${_opt_bin}/wine-10.0"
+}
+check_versioned_path_with_sibling()
+{
+    _expected="$2/opt-wine/bin/wine64-10.0"
+    assert_eq "$1" "WINE64" "${_expected}" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "${_expected}" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "${_expected}|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 2b: WINE=/path/to/wine-10.0 (32-bit classic) with sibling /path/to/wine64-10.0 AND wineboot
+setup_versioned_path_with_sibling_and_wineboot()
+{
+    _opt_bin="$1/opt-wine/bin"
+    make_wine_stub "${_opt_bin}/wine-10.0" i386
+    make_wine_stub "${_opt_bin}/wine64-10.0" x86_64
+    make_wineserver_stub "${_opt_bin}/wineserver" x86_64
+    printf '#!/bin/sh\nexit 0\n' > "${_opt_bin}/wineboot"
+    chmod +x "${_opt_bin}/wineboot"
+    TEST_WINE="${_opt_bin}/wine-10.0"
+}
+check_versioned_path_with_sibling_and_wineboot()
+{
+    _expected="$2/opt-wine/bin/wine64-10.0"
+    assert_eq "$1" "WINE64" "${_expected}" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "${_expected}" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "${_expected}|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 3a: Classic wine (32-bit) + sibling wine64 (64-bit)
+setup_classic_wine_and_wine64()
+{
+    make_wine_stub "$2/wine" i386
+    make_wine_stub "$2/wine64" x86_64
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine"
+}
+check_classic_wine_and_wine64()
+{
+    assert_eq "$1" "WINE64" "wine64" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine64" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine64|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 3b: Debian-style classic wine (32-bit) where wine64 is only in WINE_BINDIR via wineboot symlink
+setup_classic_wine_bindir_only()
+{
+    _lib_wine="$1/lib-wine"
+    make_wine_stub "$2/wine" i386
+    make_wineserver_stub "$2/wineserver" x86_64
+    make_wine_stub "${_lib_wine}/wine64" x86_64
+    printf '#!/bin/sh\nexit 0\n' > "${_lib_wine}/wineapploader"
+    chmod +x "${_lib_wine}/wineapploader"
+    ln -s "${_lib_wine}/wineapploader" "$2/wineboot"
+    TEST_WINE="wine"
+}
+check_classic_wine_bindir_only()
+{
+    _expected="$2/lib-wine/wine64"
+    assert_eq "$1" "WINE64" "${_expected}" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "${_expected}" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "${_expected}|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 4: New-WoW64 wine (64-bit) without wine64
+setup_new_wow64_wine()
+{
+    make_wine_stub "$2/wine" x86_64
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine"
+}
+check_new_wow64_wine()
+{
+    assert_eq "$1" "WINE64" "wine" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "wine" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "wine|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 5a: Explicit executable WINE64 override is preserved
+setup_explicit_wine64_override()
+{
+    make_wine_stub "$2/wine" x86_64
+    make_wineserver_stub "$2/wineserver" x86_64
+    make_wine_stub "$1/custom/my-wine64" x86_64
+    TEST_WINE="wine"
+    TEST_WINE64="$1/custom/my-wine64"
+}
+check_explicit_wine64_override()
+{
+    _expected="$2/custom/my-wine64"
+    assert_eq "$1" "WINE64" "${_expected}" "$(extract_field "$4" RESULT_WINE64)" &&
+        assert_eq "$1" "WINE_ARCH" "${_expected}" "$(extract_field "$4" RESULT_WINE_ARCH)" &&
+        grep -q "${_expected}|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 5b: Explicit non-existent WINE64 override is ignored with warning and falls back
+setup_explicit_wine64_invalid()
+{
+    make_wine_stub "$2/wine-10.0" x86_64
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine-10.0"
+    TEST_WINE64="$1/does-not-exist/wine64"
+}
+check_explicit_wine64_invalid()
+{
+    assert_eq "$1" "WINE64" "wine-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        grep -q "neither on the path nor an executable file" "$4"
+}
+
+# Case 6: WINE=wine64-10.0 (wrapper) resolves to wine64-10.0, not wine6464-10.0
+setup_wine64_suffixed_wrapper()
+{
+    make_wine_stub "$2/wine64-10.0" unknown
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine64-10.0"
+}
+check_wine64_suffixed_wrapper()
+{
+    assert_eq "$1" "WINE64" "wine64-10.0" "$(extract_field "$4" RESULT_WINE64)" &&
+        grep -q "wine64-10.0|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 6b: Custom wrapper name not starting with wine (e.g. my-runner)
+setup_custom_non_wine_wrapper()
+{
+    make_wine_stub "$2/my-runner" unknown
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="my-runner"
+}
+check_custom_non_wine_wrapper()
+{
+    assert_eq "$1" "WINE64" "my-runner" "$(extract_field "$4" RESULT_WINE64)" &&
+        grep -q "my-runner|C:\\\\windows\\\\regedit.exe" "$5"
+}
+
+# Case 7: Pure 32-bit wine without any wine64 leaves WINE64 empty, warns, and w_try_regedit64 dies cleanly
+setup_pure_32bit_without_wine64()
+{
+    make_wine_stub "$2/wine-10.0" i386
+    make_wineserver_stub "$2/wineserver" x86_64
+    TEST_WINE="wine-10.0"
+    TEST_VERB_MODE="regedit64"
+    TEST_EXPECT_RC=1
+}
+check_pure_32bit_without_wine64()
+{
+    assert_eq "$1" "WINE64" "" "$(extract_field "$4" RESULT_WINE64)" &&
+        grep -q "Unable to find wine64" "$4" &&
+        grep -q "WINE64 is not set" "$4"
+}
+
+run_case "versioned_new_wow64" setup_versioned_new_wow64 check_versioned_new_wow64
+run_case "versioned_64bit_wrapper_server" setup_versioned_64bit_wrapper_server check_versioned_64bit_wrapper_server
+run_case "versioned_wrapper_no_wine64" setup_versioned_wrapper_no_wine64 check_versioned_wrapper_no_wine64
+run_case "versioned_wrapper_with_wineboot" setup_versioned_wrapper_with_wineboot check_versioned_wrapper_with_wineboot
+run_case "versioned_path_with_sibling" setup_versioned_path_with_sibling check_versioned_path_with_sibling
+run_case "versioned_path_with_sibling_and_wineboot" setup_versioned_path_with_sibling_and_wineboot check_versioned_path_with_sibling_and_wineboot
+run_case "classic_wine_and_wine64" setup_classic_wine_and_wine64 check_classic_wine_and_wine64
+run_case "classic_wine_bindir_only" setup_classic_wine_bindir_only check_classic_wine_bindir_only
+run_case "new_wow64_wine" setup_new_wow64_wine check_new_wow64_wine
+run_case "explicit_wine64_override" setup_explicit_wine64_override check_explicit_wine64_override
+run_case "explicit_wine64_invalid" setup_explicit_wine64_invalid check_explicit_wine64_invalid
+run_case "wine64_suffixed_wrapper" setup_wine64_suffixed_wrapper check_wine64_suffixed_wrapper
+run_case "custom_non_wine_wrapper" setup_custom_non_wine_wrapper check_custom_non_wine_wrapper
+run_case "pure_32bit_without_wine64" setup_pure_32bit_without_wine64 check_pure_32bit_without_wine64
+
+printf 'Summary: %d passed, %d failed\n' "${PASS_COUNT}" "${FAIL_COUNT}"
+if [ "${FAIL_COUNT}" -ne 0 ]; then
+    exit 1
+fi
