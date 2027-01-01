@@ -1,0 +1,539 @@
+#!/bin/sh
+#
+# Unit tests for container environment sanitization (TMPDIR fallback and
+# SSL/CA certificate handling; issue #2504).
+#
+# Pure POSIX sh tests using stub downloader scripts only.
+# Does not invoke real wine, perform network access, or open any windows.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ -f src/winetricks ]; then
+    TOP="${PWD}"
+elif [ -f ../src/winetricks ]; then
+    TOP="$(cd .. && pwd)"
+else
+    echo "ERROR: Run from the top of the winetricks source tree." >&2
+    exit 1
+fi
+
+testroot="$(mktemp -d)"
+cleanup_testroot()
+{
+    chmod -R u+rwx "${testroot}" 2>/dev/null || true
+    rm -rf "${testroot}"
+}
+trap cleanup_testroot EXIT
+
+reset_metadata_dir()
+{
+    rm -rf "${testroot}/metadata"
+    for _t_cat in apps benchmarks dlls fonts settings mkprefix; do
+        mkdir -p "${testroot}/metadata/${_t_cat}"
+    done
+}
+
+WINETRICKS_METADATA="${testroot}/metadata"
+export WINETRICKS_METADATA
+reset_metadata_dir
+
+pass_count=0
+fail_count=0
+
+pass()
+{
+    pass_count=$((pass_count + 1))
+    printf 'PASS: %s\n' "$1"
+}
+
+fail()
+{
+    fail_count=$((fail_count + 1))
+    printf 'FAIL: %s (%s)\n' "$1" "$2" >&2
+}
+
+assert_eq()
+{
+    _t_name="$1"
+    _t_expected="$2"
+    _t_actual="$3"
+
+    if [ "${_t_actual}" = "${_t_expected}" ]; then
+        pass "${_t_name}"
+    else
+        fail "${_t_name}" "expected=\"${_t_expected}\", actual=\"${_t_actual}\""
+    fi
+}
+
+assert_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*) pass "${_t_name}" ;;
+        *) fail "${_t_name}" "expected to find \"${_t_needle}\" in \"${_t_haystack}\"" ;;
+    esac
+}
+
+assert_not_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*) fail "${_t_name}" "did not expect \"${_t_needle}\" in \"${_t_haystack}\"" ;;
+        *) pass "${_t_name}" ;;
+    esac
+}
+
+# Create stub downloaders (curl, wget, aria2c, fetch) that record their
+# argv and SSL env vars to STUB_LOG and write dummy payload to their output target.
+make_downloader_stubs()
+{
+    _t_dir="$1"
+    mkdir -p "${_t_dir}"
+
+    cat > "${_t_dir}/curl" <<'EOF'
+#!/bin/sh
+printf 'TOOL=curl\n' > "${STUB_LOG}"
+printf 'ENV_SSL_CERT_FILE=%s\n' "${SSL_CERT_FILE-<unset>}" >> "${STUB_LOG}"
+printf 'ENV_CURL_CA_BUNDLE=%s\n' "${CURL_CA_BUNDLE-<unset>}" >> "${STUB_LOG}"
+printf 'ENV_NIX_SSL_CERT_FILE=%s\n' "${NIX_SSL_CERT_FILE-<unset>}" >> "${STUB_LOG}"
+_out=""
+_next_out=0
+for _arg in "$@"; do
+    printf 'ARG=[%s]\n' "${_arg}" >> "${STUB_LOG}"
+    if [ "${_next_out}" = "1" ]; then
+        _out="${_arg}"
+        _next_out=0
+    elif [ "${_arg}" = "-o" ]; then
+        _next_out=1
+    fi
+done
+if [ -n "${_out}" ]; then
+    printf 'stub-curl-data\n' > "${_out}"
+else
+    printf 'stub-curl-stdout\n'
+fi
+EOF
+
+    cat > "${_t_dir}/wget" <<'EOF'
+#!/bin/sh
+printf 'TOOL=wget\n' > "${STUB_LOG}"
+printf 'ENV_SSL_CERT_FILE=%s\n' "${SSL_CERT_FILE-<unset>}" >> "${STUB_LOG}"
+printf 'ENV_CURL_CA_BUNDLE=%s\n' "${CURL_CA_BUNDLE-<unset>}" >> "${STUB_LOG}"
+_out=""
+_next_out=0
+for _arg in "$@"; do
+    printf 'ARG=[%s]\n' "${_arg}" >> "${STUB_LOG}"
+    if [ "${_next_out}" = "1" ]; then
+        _out="${_arg}"
+        _next_out=0
+    elif [ "${_arg}" = "-O" ]; then
+        _next_out=1
+    fi
+done
+if [ -n "${_out}" ] && [ "${_out}" != "-" ]; then
+    printf 'stub-wget-data\n' > "${_out}"
+else
+    printf 'stub-wget-stdout\n'
+fi
+EOF
+
+    cat > "${_t_dir}/aria2c" <<'EOF'
+#!/bin/sh
+printf 'TOOL=aria2c\n' > "${STUB_LOG}"
+printf 'ENV_SSL_CERT_FILE=%s\n' "${SSL_CERT_FILE-<unset>}" >> "${STUB_LOG}"
+printf 'ENV_CURL_CA_BUNDLE=%s\n' "${CURL_CA_BUNDLE-<unset>}" >> "${STUB_LOG}"
+_dir="."
+_out=""
+for _arg in "$@"; do
+    printf 'ARG=[%s]\n' "${_arg}" >> "${STUB_LOG}"
+    case "${_arg}" in
+        --dir=*) _dir="${_arg#--dir=}" ;;
+        --out=*) _out="${_arg#--out=}" ;;
+    esac
+done
+if [ -n "${_out}" ]; then
+    printf 'stub-aria2c-data\n' > "${_dir}/${_out}"
+fi
+EOF
+
+    cat > "${_t_dir}/fetch" <<'EOF'
+#!/bin/sh
+printf 'TOOL=fetch\n' > "${STUB_LOG}"
+printf 'ENV_SSL_CERT_FILE=%s\n' "${SSL_CERT_FILE-<unset>}" >> "${STUB_LOG}"
+printf 'ENV_CURL_CA_BUNDLE=%s\n' "${CURL_CA_BUNDLE-<unset>}" >> "${STUB_LOG}"
+_out=""
+_next_out=0
+for _arg in "$@"; do
+    printf 'ARG=[%s]\n' "${_arg}" >> "${STUB_LOG}"
+    if [ "${_next_out}" = "1" ]; then
+        _out="${_arg}"
+        _next_out=0
+    elif [ "${_arg}" = "-o" ]; then
+        _next_out=1
+    fi
+done
+if [ -n "${_out}" ] && [ "${_out}" != "-" ]; then
+    printf 'stub-fetch-data\n' > "${_out}"
+else
+    printf 'stub-fetch-stdout\n'
+fi
+EOF
+
+    chmod +x "${_t_dir}/curl" "${_t_dir}/wget" "${_t_dir}/aria2c" "${_t_dir}/fetch"
+}
+
+# Helper to source src/winetricks in a clean subshell and print observed state,
+# cleaning up the created W_TMP_EARLY before exiting.
+probe_startup()
+{
+    reset_metadata_dir
+    sh -c '
+        WINETRICKS_LIB=1
+        export WINETRICKS_LIB
+        _W_wine_not_needed=1
+        export _W_wine_not_needed
+        . "$1/src/winetricks"
+        child_tmpdir="$(sh -c '\''printf "%s" "${TMPDIR-<unset>}"'\'')"
+        early_parent="$(dirname "${W_TMP_EARLY}")"
+        early_is_dir="no"
+        if [ -d "${W_TMP_EARLY}" ] && [ -w "${W_TMP_EARLY}" ]; then
+            early_is_dir="yes"
+        fi
+        if [ -n "${W_TMP_EARLY}" ] && [ "${W_TMP_EARLY}" != "/tmp" ]; then
+            rm -rf "${W_TMP_EARLY}"
+        fi
+        printf "TMPDIR=%s\n" "${TMPDIR-<unset>}"
+        printf "CHILD_TMPDIR=%s\n" "${child_tmpdir}"
+        printf "EARLY_PARENT=%s\n" "${early_parent}"
+        printf "EARLY_IS_DIR=%s\n" "${early_is_dir}"
+        printf "SSL_CERT_FILE=%s\n" "${SSL_CERT_FILE-<unset>}"
+        printf "NIX_SSL_CERT_FILE=%s\n" "${NIX_SSL_CERT_FILE-<unset>}"
+        printf "CURL_CA_BUNDLE=%s\n" "${CURL_CA_BUNDLE-<unset>}"
+        printf "REQUESTS_CA_BUNDLE=%s\n" "${REQUESTS_CA_BUNDLE-<unset>}"
+        printf "SSL_CERT_DIR=%s\n" "${SSL_CERT_DIR-<unset>}"
+    ' sh "${TOP}"
+}
+
+get_field()
+{
+    printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1
+}
+
+# Prepare fixtures
+regular_file="${testroot}/not-a-dir"
+printf 'hello\n' > "${regular_file}"
+
+ro_dir="${testroot}/readonly-dir"
+mkdir -p "${ro_dir}"
+chmod 0555 "${ro_dir}"
+
+nox_dir="${testroot}/noexec-dir"
+mkdir -p "${nox_dir}"
+chmod 0666 "${nox_dir}"
+
+dangling_link="${testroot}/dangling-link"
+ln -s "${testroot}/does-not-exist-target" "${dangling_link}"
+
+valid_tmpdir="${testroot}/valid tmp dir"
+mkdir -p "${valid_tmpdir}"
+
+valid_tmpdir_link="${testroot}/valid-tmpdir-link"
+ln -s "${valid_tmpdir}" "${valid_tmpdir_link}"
+
+valid_cert_dir="${testroot}/cert dir"
+mkdir -p "${valid_cert_dir}"
+valid_cert_file="${valid_cert_dir}/ca bundle.crt"
+printf '%s\n' "-----BEGIN CERTIFICATE-----" > "${valid_cert_file}"
+
+valid_cert_file_2="${testroot}/curl-ca-bundle.crt"
+printf '%s\n' "-----BEGIN CERTIFICATE-----" > "${valid_cert_file_2}"
+
+valid_cert_link="${testroot}/ca-bundle-link.crt"
+ln -s "${valid_cert_file}" "${valid_cert_link}"
+
+unreadable_cert="${testroot}/unreadable.crt"
+printf '%s\n' "-----BEGIN CERTIFICATE-----" > "${unreadable_cert}"
+chmod 0000 "${unreadable_cert}"
+
+#--------------------------------------------------------------------
+# Section 1: End-to-end CLI invocation (`./src/winetricks --version`)
+#--------------------------------------------------------------------
+
+# 1.1: Nonexistent TMPDIR (NixOS / pressure-vessel scenario)
+out="$(TMPDIR="${testroot}/nix-shell-12345-0" "${TOP}/src/winetricks" --version 2>&1)"
+rc=$?
+assert_eq "cli --version with nonexistent TMPDIR exits 0" "0" "${rc}"
+assert_contains "cli --version with nonexistent TMPDIR prints sha256sum" "sha256sum:" "${out}"
+assert_not_contains "cli --version with nonexistent TMPDIR has no mktemp error" "mktemp:" "${out}"
+
+# 1.2: TMPDIR pointing to a regular file
+out="$(TMPDIR="${regular_file}" "${TOP}/src/winetricks" --version 2>&1)"
+rc=$?
+assert_eq "cli --version with regular-file TMPDIR exits 0" "0" "${rc}"
+assert_contains "cli --version with regular-file TMPDIR prints sha256sum" "sha256sum:" "${out}"
+
+# 1.3: TMPDIR pointing to a valid writable directory
+out="$(TMPDIR="${valid_tmpdir}" "${TOP}/src/winetricks" --version 2>&1)"
+rc=$?
+assert_eq "cli --version with valid TMPDIR exits 0" "0" "${rc}"
+assert_contains "cli --version with valid TMPDIR prints sha256sum" "sha256sum:" "${out}"
+rm -rf "${valid_tmpdir}"/winetricks.*
+
+#--------------------------------------------------------------------
+# Section 2: Startup TMPDIR sanitization and W_TMP_EARLY behavior
+#--------------------------------------------------------------------
+
+# 2.1: Nonexistent TMPDIR -> falls back to /tmp and exports TMPDIR=/tmp
+res="$(TMPDIR="${testroot}/nonexistent-dir" probe_startup)"
+assert_eq "nonexistent TMPDIR sanitized to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+assert_eq "nonexistent TMPDIR exported to child as /tmp" "/tmp" "$(get_field "${res}" CHILD_TMPDIR)"
+assert_eq "nonexistent TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+assert_eq "nonexistent TMPDIR W_TMP_EARLY is writable dir" "yes" "$(get_field "${res}" EARLY_IS_DIR)"
+
+# 2.2: Regular file TMPDIR -> falls back to /tmp
+res="$(TMPDIR="${regular_file}" probe_startup)"
+assert_eq "regular-file TMPDIR sanitized to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+assert_eq "regular-file TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+
+# 2.3: Dangling symlink TMPDIR -> falls back to /tmp
+res="$(TMPDIR="${dangling_link}" probe_startup)"
+assert_eq "dangling-symlink TMPDIR sanitized to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+assert_eq "dangling-symlink TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+
+# 2.4 & 2.5: Read-only and non-searchable directories (non-root only)
+if [ "$(id -u)" -ne 0 ]; then
+    res="$(TMPDIR="${ro_dir}" probe_startup)"
+    assert_eq "read-only TMPDIR sanitized to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+    assert_eq "read-only TMPDIR exported to child as /tmp" "/tmp" "$(get_field "${res}" CHILD_TMPDIR)"
+    assert_eq "read-only TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+
+    res="$(TMPDIR="${nox_dir}" probe_startup)"
+    assert_eq "non-searchable TMPDIR sanitized to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+    assert_eq "non-searchable TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+fi
+
+# 2.6: Valid writable TMPDIR (with spaces and trailing slash) -> preserved unchanged
+res="$(TMPDIR="${valid_tmpdir}/" probe_startup)"
+assert_eq "valid TMPDIR with spaces preserved" "${valid_tmpdir}/" "$(get_field "${res}" TMPDIR)"
+assert_eq "valid TMPDIR exported unchanged to child" "${valid_tmpdir}/" "$(get_field "${res}" CHILD_TMPDIR)"
+assert_eq "valid TMPDIR creates W_TMP_EARLY inside TMPDIR" "${valid_tmpdir}" "$(get_field "${res}" EARLY_PARENT)"
+assert_eq "valid TMPDIR W_TMP_EARLY is writable dir" "yes" "$(get_field "${res}" EARLY_IS_DIR)"
+
+# 2.7: Symlink to valid writable directory -> preserved unchanged
+res="$(TMPDIR="${valid_tmpdir_link}" probe_startup)"
+assert_eq "valid symlink TMPDIR preserved" "${valid_tmpdir_link}" "$(get_field "${res}" TMPDIR)"
+assert_eq "valid symlink TMPDIR creates W_TMP_EARLY inside link" "${valid_tmpdir_link}" "$(get_field "${res}" EARLY_PARENT)"
+
+# 2.8: Unset TMPDIR -> stays unset, W_TMP_EARLY created under /tmp
+reset_metadata_dir
+res="$(env -u TMPDIR sh -c '
+    WINETRICKS_LIB=1
+    export WINETRICKS_LIB
+    _W_wine_not_needed=1
+    export _W_wine_not_needed
+    . "$1/src/winetricks"
+    early_parent="$(dirname "${W_TMP_EARLY}")"
+    if [ -n "${W_TMP_EARLY}" ] && [ "${W_TMP_EARLY}" != "/tmp" ]; then
+        rm -rf "${W_TMP_EARLY}"
+    fi
+    printf "TMPDIR=%s\n" "${TMPDIR-<unset>}"
+    printf "EARLY_PARENT=%s\n" "${early_parent}"
+' sh "${TOP}")"
+assert_eq "unset TMPDIR stays unset" "<unset>" "$(get_field "${res}" TMPDIR)"
+assert_eq "unset TMPDIR creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+
+# 2.9: Defense-in-depth when mktemp fails on custom TMPDIR -> falls back to /tmp
+fake_mktemp_dir="${testroot}/fake-mktemp"
+mkdir -p "${fake_mktemp_dir}"
+real_mktemp="$(command -v mktemp)"
+cat > "${fake_mktemp_dir}/mktemp" <<EOF
+#!/bin/sh
+case "\$2" in
+    /tmp/winetricks.*) exec "${real_mktemp}" "\$@" ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "${fake_mktemp_dir}/mktemp"
+
+res="$(PATH="${fake_mktemp_dir}:${PATH}" TMPDIR="${valid_tmpdir}" probe_startup)"
+assert_eq "mktemp failure on custom TMPDIR falls back to /tmp" "/tmp" "$(get_field "${res}" TMPDIR)"
+assert_eq "mktemp failure creates W_TMP_EARLY under /tmp" "/tmp" "$(get_field "${res}" EARLY_PARENT)"
+assert_eq "mktemp failure W_TMP_EARLY is writable dir" "yes" "$(get_field "${res}" EARLY_IS_DIR)"
+
+#--------------------------------------------------------------------
+# Section 3: SSL/CA environment variable sanitization
+#--------------------------------------------------------------------
+
+# 3.1: Nonexistent SSL cert env vars are all cleanly unset
+res="$(
+    TMPDIR="${valid_tmpdir}" \
+    SSL_CERT_FILE="/nix/store/nonexistent/ca-bundle.crt" \
+    NIX_SSL_CERT_FILE="/nix/store/nonexistent/nix-ca.crt" \
+    CURL_CA_BUNDLE="/etc/ssl/nonexistent/curl-ca.crt" \
+    REQUESTS_CA_BUNDLE="/etc/ssl/nonexistent/requests-ca.crt" \
+    SSL_CERT_DIR="/nix/store/nonexistent/certs" \
+    probe_startup
+)"
+assert_eq "nonexistent SSL_CERT_FILE is unset" "<unset>" "$(get_field "${res}" SSL_CERT_FILE)"
+assert_eq "nonexistent NIX_SSL_CERT_FILE is unset" "<unset>" "$(get_field "${res}" NIX_SSL_CERT_FILE)"
+assert_eq "nonexistent CURL_CA_BUNDLE is unset" "<unset>" "$(get_field "${res}" CURL_CA_BUNDLE)"
+assert_eq "nonexistent REQUESTS_CA_BUNDLE is unset" "<unset>" "$(get_field "${res}" REQUESTS_CA_BUNDLE)"
+assert_eq "nonexistent SSL_CERT_DIR is unset" "<unset>" "$(get_field "${res}" SSL_CERT_DIR)"
+
+# 3.2: Wrong path types (directory for file var, file for dir var, dangling symlink) are unset
+res="$(
+    TMPDIR="${valid_tmpdir}" \
+    SSL_CERT_FILE="${valid_cert_dir}" \
+    CURL_CA_BUNDLE="${dangling_link}" \
+    SSL_CERT_DIR="${valid_cert_file}" \
+    probe_startup
+)"
+assert_eq "directory passed as SSL_CERT_FILE is unset" "<unset>" "$(get_field "${res}" SSL_CERT_FILE)"
+assert_eq "dangling symlink passed as CURL_CA_BUNDLE is unset" "<unset>" "$(get_field "${res}" CURL_CA_BUNDLE)"
+assert_eq "regular file passed as SSL_CERT_DIR is unset" "<unset>" "$(get_field "${res}" SSL_CERT_DIR)"
+
+# 3.3: Unreadable cert file is unset (non-root only)
+if [ "$(id -u)" -ne 0 ]; then
+    res="$(
+        TMPDIR="${valid_tmpdir}" \
+        SSL_CERT_FILE="${unreadable_cert}" \
+        CURL_CA_BUNDLE="${unreadable_cert}" \
+        probe_startup
+    )"
+    assert_eq "unreadable SSL_CERT_FILE is unset" "<unset>" "$(get_field "${res}" SSL_CERT_FILE)"
+    assert_eq "unreadable CURL_CA_BUNDLE is unset" "<unset>" "$(get_field "${res}" CURL_CA_BUNDLE)"
+fi
+
+# 3.4: Valid readable cert files, symlinks, and cert dir are preserved unchanged
+res="$(
+    TMPDIR="${valid_tmpdir}" \
+    SSL_CERT_FILE="${valid_cert_file}" \
+    NIX_SSL_CERT_FILE="${valid_cert_link}" \
+    CURL_CA_BUNDLE="${valid_cert_file_2}" \
+    REQUESTS_CA_BUNDLE="${valid_cert_file}" \
+    SSL_CERT_DIR="${valid_cert_dir}" \
+    probe_startup
+)"
+assert_eq "valid SSL_CERT_FILE with spaces preserved" "${valid_cert_file}" "$(get_field "${res}" SSL_CERT_FILE)"
+assert_eq "valid symlink NIX_SSL_CERT_FILE preserved" "${valid_cert_link}" "$(get_field "${res}" NIX_SSL_CERT_FILE)"
+assert_eq "valid CURL_CA_BUNDLE preserved" "${valid_cert_file_2}" "$(get_field "${res}" CURL_CA_BUNDLE)"
+assert_eq "valid REQUESTS_CA_BUNDLE preserved" "${valid_cert_file}" "$(get_field "${res}" REQUESTS_CA_BUNDLE)"
+assert_eq "valid SSL_CERT_DIR preserved" "${valid_cert_dir}" "$(get_field "${res}" SSL_CERT_DIR)"
+
+#--------------------------------------------------------------------
+# Section 4: Downloader CA bundle propagation (stubbed downloaders)
+#--------------------------------------------------------------------
+
+stub_bin="${testroot}/stub-bin"
+make_downloader_stubs "${stub_bin}"
+dl_cache="${testroot}/dl-cache"
+mkdir -p "${dl_cache}"
+
+run_download_probe()
+{
+    _t_dl="$1"
+    _t_mode="$2"
+    _t_log="${testroot}/stub-${_t_dl}-${_t_mode}.log"
+    rm -f "${_t_log}" "${dl_cache}/sample.bin"
+    reset_metadata_dir
+
+    PATH="${stub_bin}:${PATH}" \
+    STUB_LOG="${_t_log}" \
+    WINETRICKS_DOWNLOADER="${_t_dl}" \
+    WINETRICKS_NO_ARCHIVE_ORG=1 \
+    TMPDIR="${valid_tmpdir}" \
+    sh -c '
+        WINETRICKS_LIB=1
+        export WINETRICKS_LIB
+        _W_wine_not_needed=1
+        export _W_wine_not_needed
+        . "$1/src/winetricks"
+        WINETRICKS_GUI=none
+        W_CACHE="$2"
+        if [ "$3" = "file" ]; then
+            w_download_to "$2" "https://example.invalid/sample.bin" "" "sample.bin" >/dev/null 2>&1
+        else
+            winetricks_dl_url_to_stdout "https://example.invalid/sample.bin" >/dev/null 2>&1
+        fi
+        if [ -n "${W_TMP_EARLY}" ] && [ "${W_TMP_EARLY}" != "/tmp" ]; then
+            rm -rf "${W_TMP_EARLY}"
+        fi
+    ' sh "${TOP}" "${dl_cache}" "${_t_mode}"
+
+    cat "${_t_log}"
+}
+
+# 4.1: Valid SSL_CERT_FILE (with spaces) passed to all 4 downloaders in w_download_to
+for _dl in curl wget aria2c fetch; do
+    log="$(unset CURL_CA_BUNDLE NIX_SSL_CERT_FILE; SSL_CERT_FILE="${valid_cert_file}"; export SSL_CERT_FILE; run_download_probe "${_dl}" file)"
+    case "${_dl}" in
+        curl)
+            assert_contains "w_download_to curl passes --cacert" "ARG=[--cacert]" "${log}"
+            assert_contains "w_download_to curl passes SSL_CERT_FILE path" "ARG=[${valid_cert_file}]" "${log}"
+            ;;
+        wget|aria2c)
+            assert_contains "w_download_to ${_dl} passes --ca-certificate" "ARG=[--ca-certificate=${valid_cert_file}]" "${log}"
+            ;;
+        fetch)
+            assert_contains "w_download_to fetch passes --ca-cert" "ARG=[--ca-cert=${valid_cert_file}]" "${log}"
+            ;;
+    esac
+done
+
+# 4.2: Valid SSL_CERT_FILE passed to all 4 downloaders in winetricks_dl_url_to_stdout
+for _dl in curl wget aria2c fetch; do
+    log="$(unset CURL_CA_BUNDLE NIX_SSL_CERT_FILE; SSL_CERT_FILE="${valid_cert_file}"; export SSL_CERT_FILE; run_download_probe "${_dl}" stdout)"
+    case "${_dl}" in
+        curl)
+            assert_contains "dl_url_to_stdout curl passes --cacert" "ARG=[--cacert]" "${log}"
+            assert_contains "dl_url_to_stdout curl passes SSL_CERT_FILE path" "ARG=[${valid_cert_file}]" "${log}"
+            ;;
+        wget|aria2c)
+            assert_contains "dl_url_to_stdout ${_dl} passes --ca-certificate" "ARG=[--ca-certificate=${valid_cert_file}]" "${log}"
+            ;;
+        fetch)
+            assert_contains "dl_url_to_stdout fetch passes --ca-cert" "ARG=[--ca-cert=${valid_cert_file}]" "${log}"
+            ;;
+    esac
+done
+
+# 4.3: CURL_CA_BUNDLE takes precedence over SSL_CERT_FILE when both are valid
+log="$(CURL_CA_BUNDLE="${valid_cert_file_2}" SSL_CERT_FILE="${valid_cert_file}" run_download_probe wget file)"
+assert_contains "CURL_CA_BUNDLE takes precedence over SSL_CERT_FILE" "ARG=[--ca-certificate=${valid_cert_file_2}]" "${log}"
+
+# 4.4: Stale CURL_CA_BUNDLE is unset and falls back to valid SSL_CERT_FILE
+log="$(CURL_CA_BUNDLE="/nonexistent/ca.crt" SSL_CERT_FILE="${valid_cert_file}" run_download_probe curl file)"
+assert_contains "stale CURL_CA_BUNDLE unset in child env" "ENV_CURL_CA_BUNDLE=<unset>" "${log}"
+assert_contains "valid SSL_CERT_FILE preserved when CURL_CA_BUNDLE stale" "ARG=[${valid_cert_file}]" "${log}"
+
+# 4.5: Valid NIX_SSL_CERT_FILE used when CURL_CA_BUNDLE and SSL_CERT_FILE are unset/stale
+log="$(CURL_CA_BUNDLE="/nonexistent/a.crt" SSL_CERT_FILE="/nonexistent/b.crt" NIX_SSL_CERT_FILE="${valid_cert_file}" run_download_probe wget file)"
+assert_contains "valid NIX_SSL_CERT_FILE passed to wget" "ARG=[--ca-certificate=${valid_cert_file}]" "${log}"
+
+# 4.6: No CA flag passed when all SSL env vars are unset or stale nonexistent paths
+for _dl in curl wget aria2c fetch; do
+    log="$(CURL_CA_BUNDLE="/nonexistent/a.crt" SSL_CERT_FILE="/nonexistent/b.crt" NIX_SSL_CERT_FILE="/nonexistent/c.crt" run_download_probe "${_dl}" file)"
+    assert_contains "${_dl} receives unset SSL_CERT_FILE when stale" "ENV_SSL_CERT_FILE=<unset>" "${log}"
+    assert_contains "${_dl} receives unset CURL_CA_BUNDLE when stale" "ENV_CURL_CA_BUNDLE=<unset>" "${log}"
+    assert_not_contains "${_dl} receives no --ca-cert* flag when stale" "--ca" "${log}"
+done
+
+#--------------------------------------------------------------------
+# Summary
+#--------------------------------------------------------------------
+
+printf '\nResults: %d passed, %d failed\n' "${pass_count}" "${fail_count}"
+if [ "${fail_count}" -ne 0 ]; then
+    exit 1
+fi
+exit 0

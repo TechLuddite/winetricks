@@ -176,14 +176,66 @@ XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 W_COUNTRY=""
 W_PREFIXES_ROOT="${WINE_PREFIXES:-${XDG_DATA_HOME}/wineprefixes}"
 
+# Validate TMPDIR before using it; containers (e.g. pressure-vessel) may inherit
+# a host TMPDIR path that does not exist or is not writable inside the container.
+winetricks_sanitize_tmpdir()
+{
+    if [ -n "${TMPDIR}" ]; then
+        if [ ! -d "${TMPDIR}" ] || [ ! -w "${TMPDIR}" ] || [ ! -x "${TMPDIR}" ]; then
+            TMPDIR="/tmp"
+            export TMPDIR
+        fi
+    fi
+}
+
+# Unset inherited SSL/CA environment variables that point to nonexistent or
+# unreadable paths (e.g. host /nix/store or /etc/ssl paths inside pressure-vessel),
+# while preserving valid user-supplied paths.
+winetricks_sanitize_ssl_env()
+{
+    if [ -n "${SSL_CERT_FILE}" ]; then
+        if [ ! -f "${SSL_CERT_FILE}" ] || [ ! -r "${SSL_CERT_FILE}" ]; then
+            unset SSL_CERT_FILE
+        fi
+    fi
+    if [ -n "${NIX_SSL_CERT_FILE}" ]; then
+        if [ ! -f "${NIX_SSL_CERT_FILE}" ] || [ ! -r "${NIX_SSL_CERT_FILE}" ]; then
+            unset NIX_SSL_CERT_FILE
+        fi
+    fi
+    if [ -n "${CURL_CA_BUNDLE}" ]; then
+        if [ ! -f "${CURL_CA_BUNDLE}" ] || [ ! -r "${CURL_CA_BUNDLE}" ]; then
+            unset CURL_CA_BUNDLE
+        fi
+    fi
+    if [ -n "${REQUESTS_CA_BUNDLE}" ]; then
+        if [ ! -f "${REQUESTS_CA_BUNDLE}" ] || [ ! -r "${REQUESTS_CA_BUNDLE}" ]; then
+            unset REQUESTS_CA_BUNDLE
+        fi
+    fi
+    if [ -n "${SSL_CERT_DIR}" ]; then
+        if [ ! -d "${SSL_CERT_DIR}" ] || [ ! -r "${SSL_CERT_DIR}" ] || [ ! -x "${SSL_CERT_DIR}" ]; then
+            unset SSL_CERT_DIR
+        fi
+    fi
+}
+
+winetricks_sanitize_tmpdir
+winetricks_sanitize_ssl_env
+
 # For temp files before $WINEPREFIX is available:
+_W_tmpdir="${TMPDIR:-/tmp}"
 if [ -x "$(command -v mktemp 2>/dev/null)" ] ; then
-    W_TMP_EARLY="$(mktemp -d "${TMPDIR:-/tmp}/winetricks.XXXXXXXX")"
-elif [ -w "${TMPDIR}" ] ; then
-    W_TMP_EARLY="${TMPDIR}"
+    W_TMP_EARLY="$(mktemp -d "${_W_tmpdir%/}/winetricks.XXXXXXXX" 2>/dev/null)"
+    if [ -z "${W_TMP_EARLY}" ] && [ "${_W_tmpdir}" != "/tmp" ] ; then
+        TMPDIR="/tmp"
+        export TMPDIR
+        W_TMP_EARLY="$(mktemp -d "/tmp/winetricks.XXXXXXXX")"
+    fi
 else
-    W_TMP_EARLY="/tmp"
+    W_TMP_EARLY="${_W_tmpdir}"
 fi
+unset _W_tmpdir
 
 W_TEXT_LINE="------------------------------------------------------"
 
@@ -1485,8 +1537,9 @@ winetricks_selfupdate()
     _W_rollback_file="${0}.bak"
     _W_update_file="${0}.update"
 
-    _W_tmpdir=${TMPDIR:-/tmp}
-    _W_tmpdir="$(mktemp -d "${_W_tmpdir}/${_W_filename}.XXXXXXXX")"
+    winetricks_sanitize_tmpdir
+    _W_tmpdir="${TMPDIR:-/tmp}"
+    _W_tmpdir="$(mktemp -d "${_W_tmpdir%/}/${_W_filename}.XXXXXXXX")"
 
     w_download_to "${_W_tmpdir}" https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks "" "${_W_filename}"
 
@@ -1670,6 +1723,7 @@ w_download_to()
                 --out="${_W_file}" \
                 --save-session='' \
                 --stream-piece-selector=geom \
+                ${_W_ca_bundle:+"--ca-certificate=${_W_ca_bundle}"} \
                 "${_W_url}"
         elif [ "${WINETRICKS_DOWNLOADER}" = "wget" ] ; then
             # Use -nd to insulate ourselves from people who set -x in WGETRC
@@ -1691,6 +1745,7 @@ w_download_to()
                 --header "Accept: */*" \
                 ${_W_cookiejar:+--load-cookies "${_W_cookiejar}"} \
                 ${_W_agent:+--user-agent="${_W_agent}"} \
+                ${_W_ca_bundle:+"--ca-certificate=${_W_ca_bundle}"} \
                 "${_W_url}"
         elif [ "${WINETRICKS_DOWNLOADER}" = "curl" ] ; then
             # Note: curl does not accept '=' when passing options
@@ -1707,6 +1762,7 @@ w_download_to()
                 --retry "${WINETRICKS_DOWNLOADER_RETRIES}" \
                 ${_W_cookiejar:+--cookie "${_W_cookiejar}"} \
                 ${_W_agent:+--user-agent "${_W_agent}"} \
+                ${_W_ca_bundle:+--cacert} ${_W_ca_bundle:+"${_W_ca_bundle}"} \
                 "${_W_url}"
         elif [ "${WINETRICKS_DOWNLOADER}" = "fetch" ] ; then
             # Note: fetch does not support configurable retry count
@@ -1716,6 +1772,7 @@ w_download_to()
                 -T "${WINETRICKS_DOWNLOADER_TIMEOUT}" \
                 -o "${_W_file}" \
                 ${_W_agent:+--user-agent="${_W_agent}"} \
+                ${_W_ca_bundle:+"--ca-cert=${_W_ca_bundle}"} \
                 "${_W_url}"
         else
             w_die "Here be dragons"
@@ -3019,6 +3076,19 @@ winetricks_download_setup()
         *) torify=
             aria2c_torify_opts="" ;;
     esac
+
+    winetricks_sanitize_ssl_env
+
+    # Respect user-supplied CA certificate bundle across all downloaders
+    # (e.g. inside containers where wget/aria2c may not honor SSL_CERT_FILE or CURL_CA_BUNDLE).
+    _W_ca_bundle=""
+    if [ -n "${CURL_CA_BUNDLE}" ]; then
+        _W_ca_bundle="${CURL_CA_BUNDLE}"
+    elif [ -n "${SSL_CERT_FILE}" ]; then
+        _W_ca_bundle="${SSL_CERT_FILE}"
+    elif [ -n "${NIX_SSL_CERT_FILE}" ]; then
+        _W_ca_bundle="${NIX_SSL_CERT_FILE}"
+    fi
 }
 
 
@@ -3031,10 +3101,12 @@ winetricks_dl_url_to_stdout()
     # Executing ... stuff, but still does error checking
     if [ "${WINETRICKS_DOWNLOADER}" = "wget" ] ; then
         ${torify} wget -q -O - --timeout "${WINETRICKS_DOWNLOADER_TIMEOUT}" \
-        --tries "${WINETRICKS_DOWNLOADER_RETRIES}" "$1"
+        --tries "${WINETRICKS_DOWNLOADER_RETRIES}" \
+        ${_W_ca_bundle:+"--ca-certificate=${_W_ca_bundle}"} "$1"
     elif [ "${WINETRICKS_DOWNLOADER}" = "curl" ] ; then
         ${torify} curl -s --connect-timeout "${WINETRICKS_DOWNLOADER_TIMEOUT}" \
-        --retry "${WINETRICKS_DOWNLOADER_RETRIES}" "$1"
+        --retry "${WINETRICKS_DOWNLOADER_RETRIES}" \
+        ${_W_ca_bundle:+--cacert} ${_W_ca_bundle:+"${_W_ca_bundle}"} "$1"
     elif [ "${WINETRICKS_DOWNLOADER}" = "aria2c" ] ; then
         # aria2c doesn't have support downloading to stdout:
         # https://github.com/aria2/aria2/issues/190
@@ -3057,12 +3129,14 @@ winetricks_dl_url_to_stdout()
                 --stream-piece-selector=geom \
                 --connect-timeout="${WINETRICKS_DOWNLOADER_TIMEOUT}" \
                 --max-tries="${WINETRICKS_DOWNLOADER_RETRIES}" \
+                ${_W_ca_bundle:+"--ca-certificate=${_W_ca_bundle}"} \
                 "$1" > /dev/null
         cat "${stdout_tmpfile}"
         rm "${stdout_tmpfile}"
     elif [ "${WINETRICKS_DOWNLOADER}" = "fetch" ] ; then
         # fetch does not support retry count
-        ${torify} fetch -o - -T "${WINETRICKS_DOWNLOADER_TIMEOUT}" "$1" 2>/dev/null
+        ${torify} fetch -o - -T "${WINETRICKS_DOWNLOADER_TIMEOUT}" \
+        ${_W_ca_bundle:+"--ca-cert=${_W_ca_bundle}"} "$1" 2>/dev/null
     else
         w_die "Please install aria2c, curl, or wget"
     fi
