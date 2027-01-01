@@ -1,0 +1,337 @@
+#!/bin/sh
+#
+# Unit tests for w_store_winver(), w_restore_winver(), and w_set_winver()
+# (issue #2460: Wine 10+ winecfg /v stderr output and broken unset in w_restore_winver).
+#
+# Pure POSIX sh tests using stub wine/wineserver scripts only.
+# Does not invoke real wine or open any windows.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ -f src/winetricks ]; then
+    TOP="${PWD}"
+elif [ -f ../src/winetricks ]; then
+    TOP="$(cd .. && pwd)"
+else
+    echo "ERROR: Run from the top of the winetricks source tree." >&2
+    exit 1
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+
+TMPDIR="${tmpdir}"
+export TMPDIR
+
+WINETRICKS_METADATA="${tmpdir}/metadata"
+export WINETRICKS_METADATA
+for _t_cat in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${WINETRICKS_METADATA}/${_t_cat}"
+done
+
+WINETRICKS_LIB=1
+export WINETRICKS_LIB
+_W_wine_not_needed=1
+export _W_wine_not_needed
+# shellcheck disable=SC1091
+. "${TOP}/src/winetricks"
+
+pass_count=0
+fail_count=0
+
+assert_eq()
+{
+    _t_name="$1"
+    _t_expected="$2"
+    _t_actual="$3"
+
+    if [ "${_t_actual}" = "${_t_expected}" ]; then
+        pass_count=$((pass_count + 1))
+        printf 'PASS: %s\n' "${_t_name}"
+    else
+        fail_count=$((fail_count + 1))
+        printf 'FAIL: %s (expected="%s", actual="%s")\n' "${_t_name}" "${_t_expected}" "${_t_actual}" >&2
+    fi
+}
+
+assert_unset()
+{
+    _t_name="$1"
+    _t_state="$2"
+
+    if [ -z "${_t_state}" ]; then
+        pass_count=$((pass_count + 1))
+        printf 'PASS: %s\n' "${_t_name}"
+    else
+        fail_count=$((fail_count + 1))
+        printf 'FAIL: %s (expected variable to be unset, got "%s")\n' "${_t_name}" "${_t_state}" >&2
+    fi
+}
+
+# Create stub wine and wineserver scripts in a per-case directory.
+# Behavior of `wine winecfg /v` is controlled via environment variables:
+#   STUB_MODE: stdout_cr | stderr_cr | stderr_noisy | empty | fail | noise_only | mixed_case
+#   STUB_VER:  version string returned by `wine winecfg /v`
+#   STUB_LOG:  file recording wine invocations and WINEDEBUG value
+make_stubs()
+{
+    _t_dir="$1"
+    mkdir -p "${_t_dir}"
+
+    cat > "${_t_dir}/wine" <<'EOF'
+#!/bin/sh
+if [ "$1" = "winecfg" ] && [ "$2" = "/v" ]; then
+    printf 'query WINEDEBUG=%s\n' "${WINEDEBUG:-<unset>}" >> "${STUB_LOG}"
+    case "${STUB_MODE}" in
+        stdout_cr)
+            printf '%s\r\n' "${STUB_VER}"
+            exit 0
+            ;;
+        stdout_noisy)
+            printf 'fsync: up and running.\n' >&2
+            printf '%s\r\n' "${STUB_VER}"
+            exit 0
+            ;;
+        stderr_cr)
+            printf '%s\r\n' "${STUB_VER}" >&2
+            exit 0
+            ;;
+        stderr_noisy)
+            printf 'ntsync: up and running.\n' >&2
+            printf '0024:fixme:ntdll:NtQuerySystemInformation info_class SYSTEM_PERFORMANCE_INFORMATION\n' >&2
+            printf 'wine: using kernel write watches (64-bit).\n' >&2
+            printf '%s\r\n' "${STUB_VER}" >&2
+            printf '002c:err:setupapi:do_file_copyW Unsupported style(s) 0x10\n' >&2
+            exit 0
+            ;;
+        mixed_case)
+            printf '  %s \r\n' "${STUB_VER}" >&2
+            exit 0
+            ;;
+        noise_only)
+            printf 'fsync: up and running.\n' >&2
+            printf 'wine: created the configuration directory\n' >&2
+            exit 0
+            ;;
+        empty)
+            exit 0
+            ;;
+        fail)
+            printf 'wine: cannot execute binary\n' >&2
+            printf 'win7\r\n' >&2
+            exit 1
+            ;;
+        *)
+            exit 2
+            ;;
+    esac
+elif [ "$1" = "winecfg" ] && [ "$2" = "-v" ]; then
+    printf 'set %s\n' "$3" >> "${STUB_LOG}"
+    exit 0
+fi
+printf 'other %s\n' "$*" >> "${STUB_LOG}"
+exit 0
+EOF
+
+    cat > "${_t_dir}/wineserver" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+
+    chmod +x "${_t_dir}/wine" "${_t_dir}/wineserver"
+}
+
+STUB_DIR="${tmpdir}/stub bin"
+make_stubs "${STUB_DIR}"
+
+WINE="${STUB_DIR}/wine"
+WINESERVER="${STUB_DIR}/wineserver"
+WINEPREFIX="${tmpdir}/prefix"
+W_PLATFORM="wine"
+W_ARCH="win64"
+WINETRICKS_GUI="none"
+WINETRICKS_SUPER_QUIET=1
+export WINE WINESERVER WINEPREFIX W_PLATFORM W_ARCH WINETRICKS_GUI WINETRICKS_SUPER_QUIET
+
+# Override w_warn to keep test output clean
+# shellcheck disable=SC2317,SC2329
+w_warn()
+{
+    :
+}
+
+_W_user_winver=""
+
+reset_case()
+{
+    _t_case="$1"
+    STUB_LOG="${tmpdir}/${_t_case}.log"
+    export STUB_LOG
+    : > "${STUB_LOG}"
+    unset _W_user_winver
+}
+
+# --- Test 1: Wine 9-style stdout win7\r\n ---
+reset_case "t1_stdout_cr"
+STUB_MODE="stdout_cr"
+STUB_VER="win7"
+export STUB_MODE STUB_VER
+
+win7="keep_me"
+w_store_winver
+assert_eq "t1: wine9 stdout win7 stored" "win7" "${_W_user_winver}"
+w_set_winver nt40
+w_restore_winver
+assert_eq "t1: restored to win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+assert_unset "t1: _W_user_winver unset after restore" "${_W_user_winver+set_to_${_W_user_winver}}"
+assert_eq "t1: unrelated win7 variable preserved" "keep_me" "${win7}"
+unset win7
+
+# --- Test 2: Wine 10+-style stderr win7\r\n ---
+reset_case "t2_stderr_cr"
+STUB_MODE="stderr_cr"
+STUB_VER="win7"
+export STUB_MODE STUB_VER
+
+w_store_winver
+assert_eq "t2: wine10 stderr win7 stored" "win7" "${_W_user_winver}"
+w_set_winver nt40
+w_restore_winver
+assert_eq "t2: restored to win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+assert_unset "t2: _W_user_winver unset after restore" "${_W_user_winver+set_to_${_W_user_winver}}"
+
+# --- Test 3: Wine 10+-style stderr with noisy runtime/fixme/err lines + WINEDEBUG=-all ---
+reset_case "t3_stderr_noisy"
+STUB_MODE="stderr_noisy"
+STUB_VER="win7"
+WINEDEBUG="+all"
+export STUB_MODE STUB_VER WINEDEBUG
+
+w_store_winver
+assert_eq "t3: noisy stderr extracted win7" "win7" "${_W_user_winver}"
+assert_eq "t3: winecfg /v invoked with WINEDEBUG=-all" "query WINEDEBUG=-all" "$(head -n 1 "${STUB_LOG}")"
+assert_eq "t3: caller WINEDEBUG preserved" "+all" "${WINEDEBUG}"
+w_set_winver nt40
+w_restore_winver
+assert_eq "t3: restored to win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+unset WINEDEBUG
+
+# --- Test 4: Empty winecfg /v output falls back to default (win10) ---
+reset_case "t4_empty"
+STUB_MODE="empty"
+STUB_VER=""
+export STUB_MODE STUB_VER
+
+default="keep_default"
+w_store_winver
+assert_eq "t4: empty output leaves _W_user_winver empty" "" "${_W_user_winver}"
+w_restore_winver
+assert_eq "t4: empty fallback restores win10" "set win10" "$(tail -n 1 "${STUB_LOG}")"
+assert_unset "t4: _W_user_winver unset after fallback restore" "${_W_user_winver+set_to_${_W_user_winver}}"
+assert_eq "t4: unrelated default variable preserved" "keep_default" "${default}"
+unset default
+
+# --- Test 5: Failed winecfg /v (non-zero exit) falls back to default (win10) ---
+reset_case "t5_fail"
+STUB_MODE="fail"
+STUB_VER="win7"
+export STUB_MODE STUB_VER
+
+w_store_winver
+assert_eq "t5: failed winecfg /v leaves _W_user_winver empty" "" "${_W_user_winver}"
+w_restore_winver
+assert_eq "t5: failed fallback restores win10" "set win10" "$(tail -n 1 "${STUB_LOG}")"
+assert_unset "t5: _W_user_winver unset after failed restore" "${_W_user_winver+set_to_${_W_user_winver}}"
+
+# --- Test 6: Noise-only output (no valid winver token) falls back to default (win10) ---
+reset_case "t6_noise_only"
+STUB_MODE="noise_only"
+STUB_VER=""
+export STUB_MODE STUB_VER
+
+w_store_winver
+assert_eq "t6: noise-only output leaves _W_user_winver empty" "" "${_W_user_winver}"
+w_restore_winver
+assert_eq "t6: noise-only fallback restores win10" "set win10" "$(tail -n 1 "${STUB_LOG}")"
+
+# --- Test 7: Sequential store/restore cycles do not keep stale _W_user_winver ---
+reset_case "t7_sequential"
+STUB_MODE="stderr_cr"
+STUB_VER="win7"
+export STUB_MODE STUB_VER
+
+w_store_winver
+w_set_winver nt40
+w_restore_winver
+assert_eq "t7: first cycle restored win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+
+STUB_VER="win81"
+export STUB_VER
+w_store_winver
+assert_eq "t7: second cycle stored new win81" "win81" "${_W_user_winver}"
+w_set_winver win2k
+w_restore_winver
+assert_eq "t7: second cycle restored win81" "set win81" "$(tail -n 1 "${STUB_LOG}")"
+
+# --- Test 8: Nested w_store_winver preserves original stored version ---
+reset_case "t8_nested"
+STUB_MODE="stderr_cr"
+STUB_VER="vista"
+export STUB_MODE STUB_VER
+
+w_store_winver
+STUB_VER="nt40"
+export STUB_VER
+w_store_winver
+assert_eq "t8: nested store keeps original vista" "vista" "${_W_user_winver}"
+w_restore_winver
+assert_eq "t8: nested restore sets vista" "set vista" "$(tail -n 1 "${STUB_LOG}")"
+
+# --- Test 9: Canonical winecfg /v versions (win2003, win2008, win2008r2, winxp64) round-trip ---
+for _t_ver in win2003 win2008 win2008r2 winxp64; do
+    reset_case "t9_${_t_ver}"
+    STUB_MODE="stderr_cr"
+    STUB_VER="${_t_ver}"
+    export STUB_MODE STUB_VER
+
+    w_store_winver
+    assert_eq "t9: stored ${_t_ver}" "${_t_ver}" "${_W_user_winver}"
+    w_set_winver nt40
+    w_restore_winver
+    assert_eq "t9: restored ${_t_ver}" "set ${_t_ver}" "$(tail -n 1 "${STUB_LOG}")"
+    assert_unset "t9: _W_user_winver unset after ${_t_ver}" "${_W_user_winver+set_to_${_W_user_winver}}"
+done
+
+# --- Test 10: Mixed-case + surrounding spaces from stderr ---
+reset_case "t10_mixed_case"
+STUB_MODE="mixed_case"
+STUB_VER="Win7"
+export STUB_MODE STUB_VER
+
+w_store_winver
+assert_eq "t10: mixed-case padded Win7 normalized to win7" "win7" "${_W_user_winver}"
+w_restore_winver
+assert_eq "t10: restored win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+
+# --- Test 11: Wine 9 stdout + noisy stderr leaves no terminal leak ---
+reset_case "t11_stdout_noisy_no_leak"
+STUB_MODE="stdout_noisy"
+STUB_VER="win7"
+export STUB_MODE STUB_VER
+
+_t_leak_file="${tmpdir}/t11_leak.txt"
+w_store_winver > "${_t_leak_file}" 2>&1
+assert_eq "t11: stdout+noisy stderr extracted win7" "win7" "${_W_user_winver}"
+assert_eq "t11: w_store_winver emits no stdout/stderr leak" "" "$(cat "${_t_leak_file}")"
+w_restore_winver
+assert_eq "t11: restored win7" "set win7" "$(tail -n 1 "${STUB_LOG}")"
+
+printf '\nTotal: %d passed, %d failed\n' "${pass_count}" "${fail_count}"
+if [ "${fail_count}" -ne 0 ]; then
+    exit 1
+fi
+exit 0

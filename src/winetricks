@@ -2481,8 +2481,8 @@ w_set_winver()
                 _W_winver="winxp"
             fi
             ;;
-        # These are the same:
-        nt351|nt40|vista|win10|win11|win20|win2k|win30|win31|win7|win8|win81|win95|win98|winme) : ;;
+        # These are the same (also accept canonical winecfg /v names for round-trip restore):
+        nt351|nt40|vista|win10|win11|win20|win2003|win2008|win2008r2|win2k|win30|win31|win7|win8|win81|win95|win98|winme|winxp64) : ;;
         *) w_die "Unsupported Windows version ${_W_winver}";;
     esac
 
@@ -2501,7 +2501,7 @@ w_restore_winver()
 
     w_set_winver "${_W_user_winver}"
 
-    unset "${_W_user_winver}"
+    unset _W_user_winver
 }
 
 # Get the current winver from winecfg, store it in a variable to be restored with w_restore_winver
@@ -2510,7 +2510,13 @@ w_store_winver()
     # Only set if not set already; for cases where a verb changes the version multiple times
     # or calls a second verb that changes the version
     if [ -z "${_W_user_winver}" ]; then
-        _W_user_winver=$("${WINE}" winecfg /v | tr -d '\r')
+        # Wine 10+ prints winecfg /v to stderr (via WINE_MESSAGE), whereas older Wine prints to stdout.
+        # Capture both streams with WINEDEBUG=-all and extract a valid Windows version token so
+        # unrelated Wine/wrapper startup lines (e.g. ntsync/fsync/fixme) cannot corrupt it.
+        if _W_winver_out="$(WINEDEBUG=-all "${WINE}" winecfg /v 2>&1)"; then
+            _W_user_winver="$(printf '%s\n' "${_W_winver_out}" | tr -d '\r' | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -E '^(nt351|nt40|vista|win10|win11|win20|win2003|win2008|win2008r2|win2k|win2k3|win2k8|win2k8r2|win30|win31|win7|win8|win81|win95|win98|winme|winxp|winxp64)$' | tail -n 1)"
+        fi
+        unset _W_winver_out
     fi
 }
 
