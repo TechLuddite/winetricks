@@ -1,0 +1,294 @@
+#!/bin/sh
+# Regression test for sourcing winetricks as a library (WINETRICKS_LIB set)
+# See issue 2252.
+#
+# Runs under whichever shell interprets this file, so run it with each shell to be covered:
+#   sh tests/winetricks-lib-test
+#   bash --posix tests/winetricks-lib-test
+#   bash tests/winetricks-lib-test
+#
+# Wine is never started: only 'list' commands are run, and a stub wine is put first in PATH.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ ! -f src/winetricks ] ; then
+    echo "$0 should be run from the top of the source tree"
+    exit 1
+fi
+
+top="$(pwd)"
+winetricks="${top}/src/winetricks"
+known_verb="corefonts"
+known_category="fonts"
+expected_verbs="$(grep -c '^w_metadata ' "${winetricks}")"
+
+passes=0
+failures=0
+
+pass()
+{
+    passes=$((passes + 1))
+    echo "PASS: $*"
+}
+
+fail()
+{
+    failures=$((failures + 1))
+    echo "FAIL: $*"
+}
+
+# Usage: check description command...
+check()
+{
+    _desc="$1"
+    shift
+    if "$@"; then
+        pass "${_desc}"
+    else
+        fail "${_desc}"
+    fi
+}
+
+# Usage: file_contains file string
+file_contains()
+{
+    grep -q -F -x -e "$2" "$1"
+}
+
+# Usage: is_empty_file file
+is_empty_file()
+{
+    test -f "$1" && ! test -s "$1"
+}
+
+# Usage: is_empty_dir dir
+is_empty_dir()
+{
+    test -d "$1" && test -z "$(ls -A "$1")"
+}
+
+# Usage: no_errors file
+# True if file, the stderr of a normal run, reports no failure.
+# It is not empty: w_try_cd prints "Executing ..." there, and running as root adds a warning.
+no_errors()
+{
+    test -f "$1" && ! grep -q -e 'No such file or directory' -e 'bug:' -e 'Aborting' "$1"
+}
+
+# Usage: show_head file
+show_head()
+{
+    echo "--- $1: $(wc -l < "$1") lines, first 5:"
+    head -n 5 "$1"
+    echo "---"
+}
+
+testdir="$(mktemp -d "${TMPDIR:-/tmp}/winetricks-lib-test.XXXXXXXX")" || exit 1
+
+# Fresh environment for the code under test
+HOME="${testdir}/home"
+XDG_CACHE_HOME="${testdir}/cache"
+XDG_DATA_HOME="${testdir}/data"
+XDG_CONFIG_HOME="${testdir}/config"
+TMPDIR="${testdir}/tmp"
+export HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_CONFIG_HOME TMPDIR
+mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${XDG_DATA_HOME}" "${XDG_CONFIG_HOME}" "${TMPDIR}" "${testdir}/bin" "${testdir}/cwd"
+
+# Make sure a real wine can never be started by this test
+for stub in wine wine64 wineserver; do
+    printf '%s\n' '#!/bin/sh' "echo \"\$0 \$*\" >> \"${testdir}/wine-was-run\"" 'exit 1' > "${testdir}/bin/${stub}"
+    chmod +x "${testdir}/bin/${stub}"
+done
+PATH="${testdir}/bin:${PATH}"
+WINE="${testdir}/bin/wine"
+WINESERVER="${testdir}/bin/wineserver"
+export PATH WINE WINESERVER
+unset WINEPREFIX WINEARCH WINETRICKS_METADATA WINETRICKS_WORKDIR WINETRICKS_OPT_VERBOSE W_OPT_NOCLEAN
+
+# Not the source tree, so that stray relative paths are noticed
+cd "${testdir}/cwd" || exit 1
+
+###################################################################################################
+# Library mode
+###################################################################################################
+
+lib_out="${testdir}/lib.out"
+lib_err="${testdir}/lib.err"
+lib_res="${testdir}/lib.res"
+
+(
+    WINETRICKS_LIB=1
+    export WINETRICKS_LIB
+
+    # shellcheck disable=SC1090
+    . "${winetricks}"
+    echo "source_status=$?" > "${lib_res}"
+
+    {
+        echo "metadata_dir=${WINETRICKS_METADATA}"
+        echo "tmp_early=${W_TMP_EARLY}"
+        echo "traps=$(trap)"
+
+        for _func in w_metadata w_call w_download w_try w_die winetricks_init winetricks_cleanup; do
+            # Only functions are reported by their bare name
+            echo "function_${_func}=$(command -v "${_func}")"
+        done
+
+        if test "${WINETRICKS_METADATA}"; then
+            echo "verbs_registered=$(find "${WINETRICKS_METADATA}" -name '*.vars' | wc -l | tr -d ' ')"
+        fi
+
+        if winetricks_metadata_exists "${known_verb}"; then
+            echo "known_verb_exists=yes"
+        fi
+        if ! winetricks_metadata_exists "no_such_verb_2252"; then
+            echo "unknown_verb_exists=no"
+        fi
+
+        # A library user can read the metadata of a verb ...
+        if test -f "${WINETRICKS_METADATA}/${known_category}/${known_verb}.vars"; then
+            # shellcheck disable=SC1090
+            . "${WINETRICKS_METADATA}/${known_category}/${known_verb}.vars"
+            # shellcheck disable=SC2154
+            echo "known_verb_category=${category}"
+            unset title publisher year media file1 installed_file1 category
+        fi
+
+        # ... register a verb of their own ...
+        w_metadata lib_test_2252 dlls \
+            title="Library test verb" \
+            media="download"
+        if winetricks_metadata_exists lib_test_2252; then
+            echo "own_verb_registered=yes"
+        fi
+
+        # ... and replace helpers, as asked for in issue 2252
+        w_download()
+        {
+            echo "overridden $1"
+        }
+        echo "override=$(w_download file.exe)"
+
+        # Helpers that need no wineprefix work (w_try reports the command it runs on stderr)
+        echo "w_try_status=$(w_try true 2> /dev/null; echo $?)"
+
+        winetricks_cleanup
+        if ! test -e "${W_TMP_EARLY}"; then
+            echo "cleanup=done"
+        fi
+    } >> "${lib_res}"
+) > "${lib_out}" 2> "${lib_err}"
+lib_status=$?
+
+echo "== Sourcing with WINETRICKS_LIB=1"
+check "subshell exits with status 0 (got ${lib_status})" test "${lib_status}" -eq 0
+check "sourcing returns status 0" file_contains "${lib_res}" "source_status=0"
+check "nothing is written to stderr" is_empty_file "${lib_err}"
+check "nothing is written to stdout" is_empty_file "${lib_out}"
+is_empty_file "${lib_err}" || show_head "${lib_err}"
+is_empty_file "${lib_out}" || show_head "${lib_out}"
+
+metadata_dir="$(sed -n 's/^metadata_dir=//p' "${lib_res}")"
+case "${metadata_dir}" in
+    "${TMPDIR}"/winetricks.*/metadata) pass "WINETRICKS_METADATA is inside the temporary directory" ;;
+    *) fail "WINETRICKS_METADATA is inside the temporary directory (got '${metadata_dir}')" ;;
+esac
+
+check "all ${expected_verbs} verbs are registered" file_contains "${lib_res}" "verbs_registered=${expected_verbs}"
+check "a known verb is found" file_contains "${lib_res}" "known_verb_exists=yes"
+check "an unknown verb is not found" file_contains "${lib_res}" "unknown_verb_exists=no"
+check "verb metadata can be read" file_contains "${lib_res}" "known_verb_category=${known_category}"
+check "a caller can register its own verb" file_contains "${lib_res}" "own_verb_registered=yes"
+for func in w_metadata w_call w_download w_try w_die winetricks_init winetricks_cleanup; do
+    check "function ${func} is defined" file_contains "${lib_res}" "function_${func}=${func}"
+done
+check "a caller can override w_download" file_contains "${lib_res}" "override=overridden file.exe"
+check "w_try works" file_contains "${lib_res}" "w_try_status=0"
+check "no trap is installed in the caller" file_contains "${lib_res}" "traps="
+check "winetricks_cleanup removes the temporary directory" file_contains "${lib_res}" "cleanup=done"
+check "nothing is left in TMPDIR" is_empty_dir "${TMPDIR}"
+check "nothing is written to HOME" is_empty_dir "${HOME}"
+check "nothing is written to XDG_CACHE_HOME" is_empty_dir "${XDG_CACHE_HOME}"
+check "nothing is written to the current directory" is_empty_dir "${testdir}/cwd"
+
+###################################################################################################
+# Library mode, followed by winetricks_init: registered verbs must survive
+###################################################################################################
+
+init_res="${testdir}/init.res"
+: > "${init_res}"
+
+(
+    WINETRICKS_LIB=1
+    export WINETRICKS_LIB
+    # Keeps winetricks_init from starting wine, as for the 'list' commands
+    _W_wine_not_needed=1
+    export _W_wine_not_needed
+
+    # shellcheck disable=SC1090
+    . "${winetricks}"
+    winetricks_init > /dev/null 2>&1
+
+    if winetricks_metadata_exists "${known_verb}"; then
+        echo "known_verb_exists=yes" >> "${init_res}"
+    fi
+    winetricks_cleanup
+) > /dev/null 2>&1
+
+echo "== winetricks_init after sourcing with WINETRICKS_LIB=1"
+check "registered verbs survive winetricks_init" file_contains "${init_res}" "known_verb_exists=yes"
+check "nothing is left in TMPDIR" is_empty_dir "${TMPDIR}"
+
+###################################################################################################
+# Normal mode: behaviour must be unchanged
+###################################################################################################
+
+# Usage: run_normal name args...
+# Runs winetricks in this shell, as if started with the given arguments.
+# Done from the top of the source tree, as winetricks resolves the directory of $0.
+run_normal()
+{
+    _name="$1"
+    shift
+    (
+        unset WINETRICKS_LIB
+        cd "${top}" || exit 1
+        # shellcheck disable=SC1090
+        . "${winetricks}"
+    ) > "${testdir}/${_name}.out" 2> "${testdir}/${_name}.err"
+    echo "$?" > "${testdir}/${_name}.status"
+}
+
+echo "== Running without WINETRICKS_LIB"
+run_normal version --version
+check "--version exits with status 0" file_contains "${testdir}/version.status" "0"
+check "--version prints a version" grep -q '^[0-9]\{8\}' "${testdir}/version.out"
+check "--version reports no error" no_errors "${testdir}/version.err"
+
+# --version exits before the cleanup trap is installed, so start the next run from an empty TMPDIR
+rm -rf "${TMPDIR}"
+mkdir -p "${TMPDIR}"
+
+run_normal list list-all
+check "list-all exits with status 0" file_contains "${testdir}/list.status" "0"
+check "list-all reports no error" no_errors "${testdir}/list.err"
+no_errors "${testdir}/list.err" || show_head "${testdir}/list.err"
+sed -n 's/^w_metadata \([^ ]*\) .*/\1/p' "${winetricks}" | sort > "${testdir}/verbs.expected"
+grep -v '^===== ' "${testdir}/list.out" | sed 's/ .*//' | sort > "${testdir}/verbs.listed"
+missing_verbs="$(comm -23 "${testdir}/verbs.expected" "${testdir}/verbs.listed" | wc -l | tr -d ' ')"
+check "list-all lists all ${expected_verbs} verbs (${missing_verbs} missing)" test "${missing_verbs}" -eq 0
+check "the temporary directory is removed on exit" is_empty_dir "${TMPDIR}"
+
+echo "== Side effects"
+check "wine was never started" test ! -e "${testdir}/wine-was-run"
+check "nothing is written to the current directory" is_empty_dir "${testdir}/cwd"
+
+cd "${top}" || exit 1
+rm -rf "${testdir}"
+
+echo "${passes} passed, ${failures} failed"
+test "${failures}" -eq 0

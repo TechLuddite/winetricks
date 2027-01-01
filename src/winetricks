@@ -2687,19 +2687,20 @@ w_metadata()
     # Echo arguments to file, with double quotes around the values.
     # Used to use Perl here, but that was too slow on Cygwin.
     for arg; do
-        # If _W_wine_not_needed is set, we're a list command that isn't list-installed, and can ignore the installed_* errors:
+        # If _W_wine_not_needed is set, we're a list command that isn't list-installed, and can ignore the installed_* errors.
+        # If WINETRICKS_LIB is set, we're being sourced before wine was queried for the W_*_WIN directories, so the same applies:
         case "${arg}" in
             installed_exe1=/*)
-                if [ -n "${_W_wine_not_needed}" ]; then
-                    # "_W_wine_not_needed set, no installed_exe1"
+                if [ -n "${_W_wine_not_needed}" ] || [ -n "${WINETRICKS_LIB}" ]; then
+                    # "_W_wine_not_needed or WINETRICKS_LIB set, no installed_exe1"
                     :
                 else
                     w_die "bug: w_metadata ${_W_md_cmd} has a unix path for installed_exe1, should be a windows path"
                 fi
                 ;;
             installed_file1=/*)
-                if [ -n "${_W_wine_not_needed}" ]; then
-                    # "_W_wine_not_needed set, no installed_file1"
+                if [ -n "${_W_wine_not_needed}" ] || [ -n "${WINETRICKS_LIB}" ]; then
+                    # "_W_wine_not_needed or WINETRICKS_LIB set, no installed_file1"
                     :
                 else
                     w_die "bug: w_metadata ${_W_md_cmd} has a unix path for installed_file1, should be a windows path"
@@ -4953,6 +4954,24 @@ winetricks_annihilate_wineprefix()
     exit 0
 }
 
+# Create the directories that w_metadata() registers verbs in.
+# Must run before the first w_metadata call, including when sourced with WINETRICKS_LIB set.
+winetricks_init_metadata()
+{
+    # Ephemeral files for this run
+    WINETRICKS_WORKDIR="${W_TMP_EARLY}/w.${LOGNAME}.$$"
+    test "${W_OPT_NOCLEAN}" = 1 || rm -rf "${WINETRICKS_WORKDIR}"
+
+    # Registering a verb creates a file in WINETRICKS_METADATA
+    WINETRICKS_METADATA="${WINETRICKS_WORKDIR}/metadata"
+
+    # The list of categories is also hardcoded in winetricks_mainmenu() :-(
+    WINETRICKS_CATEGORIES="apps benchmarks dlls fonts settings mkprefix"
+    for _W_cat in ${WINETRICKS_CATEGORIES}; do
+        w_try_mkdir -q "${WINETRICKS_METADATA}/${_W_cat}"
+    done
+}
+
 winetricks_init()
 {
     #---- Private Variables ----
@@ -4971,18 +4990,9 @@ winetricks_init()
         w_warn "Running Wine/winetricks as root is highly discouraged. See https://wiki.winehq.org/FAQ#Should_I_run_Wine_as_root.3F"
     fi
 
-    # Ephemeral files for this run
-    WINETRICKS_WORKDIR="${W_TMP_EARLY}/w.${LOGNAME}.$$"
-    test "${W_OPT_NOCLEAN}" = 1 || rm -rf "${WINETRICKS_WORKDIR}"
-
-    # Registering a verb creates a file in WINETRICKS_METADATA
-    WINETRICKS_METADATA="${WINETRICKS_WORKDIR}/metadata"
-
-    # The list of categories is also hardcoded in winetricks_mainmenu() :-(
-    WINETRICKS_CATEGORIES="apps benchmarks dlls fonts settings mkprefix"
-    for _W_cat in ${WINETRICKS_CATEGORIES}; do
-        w_try_mkdir -q "${WINETRICKS_METADATA}/${_W_cat}"
-    done
+    # When sourced with WINETRICKS_LIB set, this already happened at load time,
+    # and running it again would discard the verbs registered since then.
+    test "${WINETRICKS_LIB}" || winetricks_init_metadata
 
     # Which subdirectory of WINETRICKS_METADATA is currently active (or main, if none)
     WINETRICKS_CURMENU=prefix
@@ -5559,6 +5569,10 @@ if ! test "${WINETRICKS_LIB}"; then
         0) winetricks_init "$1" ;;
         *) winetricks_init ;;
     esac
+else
+    # Callers sourcing winetricks as a library decide themselves whether to run winetricks_init,
+    # but the w_metadata calls below need their directories either way.
+    winetricks_init_metadata
 fi
 
 winetricks_install_app()
