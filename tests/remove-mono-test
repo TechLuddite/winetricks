@@ -1,0 +1,189 @@
+#!/bin/sh
+
+# Exercise remove_mono with a recording Wine stub and synthetic prefixes.
+set -e
+
+test_dir="$(CDPATH='' cd -- "$(dirname "$0")" && pwd)"
+test_tmp="$(mktemp -d "${TMPDIR:-/tmp}/winetricks-remove-mono.XXXXXXXX")"
+trap 'rm -rf "${test_tmp}"' 0
+export TMPDIR="${test_tmp}"
+export WINETRICKS_LIB=1
+WINETRICKS_METADATA="${test_tmp}/metadata"
+export _W_wine_not_needed=1
+for category in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${WINETRICKS_METADATA}/${category}"
+done
+unset DISPLAY WAYLAND_DISPLAY
+
+cat > "${test_tmp}/wine" <<'STUB'
+#!/bin/sh
+
+case "$*" in
+    'uninstaller --list')
+        cat "${WINEPREFIX}/uninstaller"
+        exit
+        ;;
+    'uninstaller --remove {mono}')
+        printf '%s\n' "$*" >> "${WINEPREFIX}/calls"
+        : > "${WINEPREFIX}/uninstaller"
+        exit
+        ;;
+esac
+
+case "${1} ${2}" in
+    'reg query')
+        # Produce Wine reg.exe output from the requested system.reg section.
+        REG_KEY="${3#HKLM\\}" REG_VALUE="${5:-}" awk '
+            BEGIN {
+                key = ENVIRON["REG_KEY"]
+                gsub(/\\/, "\\\\\\\\", key)
+                name = ENVIRON["REG_VALUE"]
+            }
+            /^\[/ { found = index($0, "[" key "]") == 1 }
+            found && /^"/ {
+                split($0, field, "\"")
+                if (name != "" && field[2] != name) next
+                if (field[3] == "=") printf "    %s    REG_SZ    %s\r\n", field[2], field[4]
+                else if (field[3] ~ /^=dword:/) {
+                    sub(/^=dword:0*/, "", field[3])
+                    printf "    %s    REG_DWORD    0x%s\r\n", field[2], field[3]
+                }
+                matched = 1
+            }
+            END { exit !matched }
+        ' "${WINEPREFIX}/system.reg"
+        ;;
+    'reg delete')
+        printf 'delete %s\n' "${3}" >> "${WINEPREFIX}/calls"
+        ;;
+    *)
+        printf 'Unexpected Wine arguments: %s\n' "$*" >> "${WINEPREFIX}/unexpected"
+        exit 1
+        ;;
+esac
+STUB
+chmod +x "${test_tmp}/wine"
+
+export WINE_ARCH="${test_tmp}/wine"
+export WINE="${WINE_ARCH}"
+export WINE64="${WINE_ARCH}"
+# shellcheck disable=SC1091
+. "${test_dir}/../src/winetricks"
+
+new_prefix()
+{
+    export WINEPREFIX="${test_tmp}/${1}"
+    W_ARCH="${2}"
+    W_WINDIR_UNIX="${WINEPREFIX}/drive_c/windows"
+    W_SYSTEM32_DLLS="${W_WINDIR_UNIX}/system32"
+    export W_SYSTEM64_DLLS=/dev/null
+    if [ "${W_ARCH}" = win64 ]; then
+        W_SYSTEM64_DLLS="${W_SYSTEM32_DLLS}"
+        W_SYSTEM32_DLLS="${W_WINDIR_UNIX}/syswow64"
+    fi
+    mkdir -p "${W_SYSTEM32_DLLS}" "${W_WINDIR_UNIX}/mono"
+    printf 'WINE REGISTRY Version 2\n#arch=%s\n' "${W_ARCH}" > "${WINEPREFIX}/system.reg"
+    : > "${WINEPREFIX}/uninstaller"
+    : > "${WINEPREFIX}/calls"
+    : > "${WINEPREFIX}/expected"
+}
+
+native_ndp='HKLM\Software\Microsoft\NET Framework Setup\NDP'
+wow_ndp='HKLM\Software\Wow6432Node\Microsoft\NET Framework Setup\NDP'
+
+add_framework()
+{
+    section="$(printf '%s\n' "${1#HKLM\\}" | sed 's/\\/\\\\/g')"
+    cat >> "${WINEPREFIX}/system.reg" <<REG
+
+[${section}\\\\v3.5] 1
+"Install"=dword:00000001
+"Version"="3.5.30729.4926"
+
+[${section}\\\\v4\\\\Full] 1
+"Install"=dword:00000001
+"Release"=dword:00082348
+"Version"="${2}"
+
+[${section}\\\\v2.0.50727] 1
+"Install"=dword:00000001
+REG
+}
+
+expect_cleanup()
+{
+    printf 'delete %s\\v3.5\ndelete %s\\v4\n' "${1}" "${1}" >> "${WINEPREFIX}/expected"
+}
+
+failures=0
+check_case()
+{
+    load_remove_mono internal
+    if [ -f "${WINEPREFIX}/unexpected" ]; then
+        cat "${WINEPREFIX}/unexpected"
+        failures=$((failures + 1))
+    elif diff -u "${WINEPREFIX}/expected" "${WINEPREFIX}/calls"; then
+        printf 'PASS %s\n' "${WINEPREFIX##*/}"
+    else
+        printf 'FAIL %s\n' "${WINEPREFIX##*/}"
+        failures=$((failures + 1))
+    fi
+}
+
+new_prefix proton-win64 win64
+add_framework "${native_ndp}" 4.7.03190
+add_framework "${wow_ndp}" 4.7.03190
+expect_cleanup "${native_ndp}"
+expect_cleanup "${wow_ndp}"
+check_case
+
+new_prefix proton-win64-with-msi win64
+add_framework "${native_ndp}" 4.7.03190
+add_framework "${wow_ndp}" 4.7.03190
+printf '{mono}|Wine Mono Windows Support\n' > "${WINEPREFIX}/uninstaller"
+printf 'uninstaller --remove {mono}\n' >> "${WINEPREFIX}/expected"
+expect_cleanup "${native_ndp}"
+expect_cleanup "${wow_ndp}"
+check_case
+
+new_prefix win32 win32
+mkdir -p "${W_WINDIR_UNIX}/Microsoft.NET/Framework/v2.0.50727"
+printf 'Wine placeholder DLL\n' > "${W_WINDIR_UNIX}/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll"
+add_framework "${native_ndp}" 4.7.03190
+expect_cleanup "${native_ndp}"
+check_case
+
+new_prefix real-dotnet win64
+add_framework "${native_ndp}" 4.8.09037
+add_framework "${wow_ndp}" 4.8.09037
+mkdir -p "${W_WINDIR_UNIX}/Microsoft.NET/Framework/v2.0.50727" \
+    "${W_WINDIR_UNIX}/Microsoft.NET/Framework64/v2.0.50727"
+touch "${W_WINDIR_UNIX}/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll" \
+    "${W_WINDIR_UNIX}/Microsoft.NET/Framework64/v2.0.50727/mscorwks.dll"
+check_case
+
+new_prefix mixed-dotnet win64
+add_framework "${native_ndp}" 4.7.03190
+add_framework "${wow_ndp}" 4.7.03190
+mkdir -p "${W_WINDIR_UNIX}/Microsoft.NET/Framework64/v4.0.30319"
+touch "${W_WINDIR_UNIX}/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+printf 'delete %s\\v3.5\n' "${native_ndp}" >> "${WINEPREFIX}/expected"
+expect_cleanup "${wow_ndp}"
+check_case
+
+new_prefix empty-prefix win64
+check_case
+
+new_prefix classic-mono win32
+add_framework "${native_ndp}" 4.7.03190
+printf '{mono}|Wine Mono Windows Support\n' > "${WINEPREFIX}/uninstaller"
+printf 'uninstaller --remove {mono}\n' >> "${WINEPREFIX}/expected"
+expect_cleanup "${native_ndp}"
+printf 'WINE_MONO_OVERRIDES\n' > "${W_SYSTEM32_DLLS}/mscoree.dll"
+check_case
+if [ -e "${W_SYSTEM32_DLLS}/mscoree.dll" ]; then
+    printf 'FAIL classic-mono retained its Mono mscoree.dll\n'
+    failures=$((failures + 1))
+fi
+
+[ "${failures}" -eq 0 ]

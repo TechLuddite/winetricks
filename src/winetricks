@@ -19322,6 +19322,46 @@ w_metadata remove_mono settings \
     title_ru="Удалить встроенный wine-mono" \
     title="Remove builtin wine-mono"
 
+# Match registry values from the Wine Mono support MSI when it is no longer listed.
+helper_is_mono_registry_stub()
+{
+    _W_mono_values="$("${WINE_ARCH}" reg query "${1}" 2>/dev/null)" || return 1
+    printf '%s\n' "${_W_mono_values}" | awk -v version="${2}" -v release="${3}" '
+        { sub(/\r$/, "") }
+        $1 == "Version" && $2 == "REG_SZ" && $3 == version { version_matches = 1 }
+        $1 == "Release" && $2 == "REG_DWORD" && $3 == release { release_matches = 1 }
+        $1 == "InstallPath" { native = 1 }
+        END { exit !(version_matches && !native && (release == "" || release_matches)) }
+    '
+}
+
+# Remove the Wine Mono .NET registration from one registry view.
+helper_remove_mono_registry()
+{
+    _W_mono_ndp="${1}\\Microsoft\\NET Framework Setup\\NDP"
+    _W_mono_framework="${W_WINDIR_UNIX}/Microsoft.NET/${2}"
+    _W_mono_clr2="${_W_mono_framework}/v2.0.50727/mscorwks.dll"
+
+    # Mono supplies a placeholder CLR 2 DLL and no CLR 4 DLL.
+    # A native CLR takes precedence over the Mono registration in either case.
+    if [ ! -e "${_W_mono_clr2}" ] || LC_ALL=C grep -Fq 'Wine placeholder DLL' "${_W_mono_clr2}"; then
+        if [ "${mono_install_found}" -eq 1 ] || helper_is_mono_registry_stub "${_W_mono_ndp}\\v3.5" 3.5.30729.4926 ""; then
+            if "${WINE_ARCH}" reg delete "${_W_mono_ndp}\\v3.5" /f; then
+                mono_registry_found=1
+            fi
+        fi
+    fi
+
+    if [ ! -e "${_W_mono_framework}/v4.0.30319/clr.dll" ]; then
+        # The Release DWORD alone also matches a native .NET 4.8.1 release.
+        if [ "${mono_install_found}" -eq 1 ] || helper_is_mono_registry_stub "${_W_mono_ndp}\\v4\\Full" 4.7.03190 0x82348; then
+            if "${WINE_ARCH}" reg delete "${_W_mono_ndp}\\v4" /f; then
+                mono_registry_found=1
+            fi
+        fi
+    fi
+}
+
 load_remove_mono()
 {
     # Wine before 4.6 installs 'Wine Mono'
@@ -19345,16 +19385,22 @@ load_remove_mono()
         fi
     done
 
-    if [ "${mono_install_found}" -eq 1 ]; then
-        "${WINE_ARCH}" reg delete "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v3.5" /f || true
-        "${WINE_ARCH}" reg delete "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v4" /f || true
+    mono_registry_found=0
+    if [ "${W_ARCH}" = "win64" ]; then
+        # WINE_ARCH selects the native view. Use the explicit path for WoW64.
+        helper_remove_mono_registry "HKLM\\Software" Framework64
+        helper_remove_mono_registry "HKLM\\Software\\Wow6432Node" Framework
+    else
+        helper_remove_mono_registry "HKLM\\Software" Framework
+    fi
 
+    if [ "${mono_install_found}" -eq 1 ]; then
         for mscoree_dll in "${W_SYSTEM32_DLLS}/mscoree.dll" "${W_SYSTEM64_DLLS}/mscoree.dll"; do
             if [ -f "${mscoree_dll}" ] && grep --quiet --text "WINE_MONO_OVERRIDES" "${mscoree_dll}"; then
                 w_try rm -f "${mscoree_dll}"
             fi
         done
-    elif [ -z "$1" ] || [ "$1" != "internal" ]; then
+    elif [ "${mono_registry_found}" -eq 0 ] && [ "${1}" != "internal" ]; then
         w_warn "Mono does not appear to be installed."
     fi
 }
