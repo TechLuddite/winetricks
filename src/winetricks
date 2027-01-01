@@ -3272,15 +3272,21 @@ winetricks_detect_gui()
     fi
 }
 
-winetricks_get_prefix_var()
+# Quote one literal argument for a generated shell command.
+winetricks_shell_quote()
+{
+    printf "'"
+    printf '%s\n' "$1" | sed -e "s/'/'\\\\''/g" -e "\$s/\$/'/"
+}
+
+winetricks_get_prefix_name()
 {
     (
+        ww_name=
         # shellcheck disable=SC1090
         . "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"
 
-        # The cryptic sed is there to turn ' into '\''
-        # shellcheck disable=SC1117
-        eval echo \$ww_"$1" | sed "s/'/'\\\''/"
+        printf '%s' "${ww_name}"
     )
 }
 
@@ -3422,25 +3428,27 @@ winetricks_prefixmenu()
                     q="${prefix%%/dosdevices}"
                     p="${q##*/}"
                     if test -f "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"; then
-                        _W_msg_name="${p} ($(winetricks_get_prefix_var name))"
+                        _W_msg_name="${p} ($(winetricks_get_prefix_name))"
                     else
                         _W_msg_name="${p}"
                     fi
-                case ${LANG} in
-                    bg*) printf %s " FALSE prefix='${p}' 'Изберете ${_W_msg_name}' " ;;
-                    zh_CN*) printf %s " FALSE prefix='${p}' '选择 ${_W_msg_name}' " ;;
-                    zh_TW*|zh_HK*) printf %s " FALSE prefix='${p}' '選擇 ${_W_msg_name}' " ;;
-                    de*) printf %s " FALSE prefix='${p}' '${_W_msg_name} auswählen' " ;;
-                    pl*) printf %s " FALSE prefix='${p}' 'Wybierz ${_W_msg_name}' " ;;
-                    pt*) printf %s " FALSE prefix='${p}' 'Selecione ${_W_msg_name}' " ;;
-                    ru*) printf %s " FALSE prefix='${p}' 'Выбрать ${_W_msg_name}' " ;;
-                    *) printf %s " FALSE prefix='${p}' 'Select ${_W_msg_name}' " ;;
-                esac
+                    case ${LANG} in
+                        bg*) _W_msg_name="Изберете ${_W_msg_name}" ;;
+                        zh_CN*) _W_msg_name="选择 ${_W_msg_name}" ;;
+                        zh_TW*|zh_HK*) _W_msg_name="選擇 ${_W_msg_name}" ;;
+                        de*) _W_msg_name="${_W_msg_name} auswählen" ;;
+                        pl*) _W_msg_name="Wybierz ${_W_msg_name}" ;;
+                        pt*) _W_msg_name="Selecione ${_W_msg_name}" ;;
+                        ru*) _W_msg_name="Выбрать ${_W_msg_name}" ;;
+                        *) _W_msg_name="Select ${_W_msg_name}" ;;
+                    esac
+                    printf ' FALSE %s %s ' "$(winetricks_shell_quote "prefix=${p}")" \
+                        "$(winetricks_shell_quote "${_W_msg_name}")"
                 done >> "${WINETRICKS_WORKDIR}"/zenity.sh
             fi
             printf %s " FALSE ${_W_cmd_unattended} '${_W_msg_unattended}'" >> "${WINETRICKS_WORKDIR}"/zenity.sh
 
-            sh "${WINETRICKS_WORKDIR}"/zenity.sh | tr '|' ' '
+            sh "${WINETRICKS_WORKDIR}"/zenity.sh
             ;;
 
         kdialog)
@@ -3461,11 +3469,12 @@ winetricks_prefixmenu()
                     q="${prefix%%/dosdevices}"
                     p="${q##*/}"
                     if test -f "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"; then
-                        _W_msg_name="${p} ($(winetricks_get_prefix_var name))"
+                        _W_msg_name="${p} ($(winetricks_get_prefix_name))"
                     else
                         _W_msg_name="${p}"
                     fi
-                    printf %s "prefix='${p}' 'Select ${_W_msg_name}' off "
+                    printf '%s %s off ' "$(winetricks_shell_quote "prefix=${p}")" \
+                        "$(winetricks_shell_quote "Select ${_W_msg_name}")"
                 done
             fi
             printf %s " ${_W_cmd_unattended} '${_W_msg_unattended}' off"
@@ -3722,7 +3731,7 @@ winetricks_mainmenu()
         zenity)
             (
                 printf %s "zenity \
-                    --title '${_W_msg_title}' \
+                    --title $(winetricks_shell_quote "${_W_msg_title}") \
                     --text '${_W_msg_body}' \
                     --list \
                     --radiolist \
@@ -20079,6 +20088,7 @@ winetricks_shell()
 execute_command()
 {
     case "$1" in
+        prefix=*) arg="${1#prefix=}" ;;
         *=*) arg=$(echo "$1" | sed 's/.*=//'); cmd=$(echo "$1" | sed 's/=.*//');;
         *) cmd="$1"; arg="" ;;
     esac
@@ -20291,22 +20301,24 @@ if ! test "${WINETRICKS_LIB}"; then
                         prefix-*) break ;;
                         *) WINETRICKS_CURMENU=main ;;
                     esac
-                elif echo "${WINETRICKS_CATEGORIES}" | grep -w "${verbs}" > /dev/null; then
+                elif echo "${WINETRICKS_CATEGORIES}" | grep -Fw -e "${verbs}" > /dev/null; then
                     WINETRICKS_CURMENU=${verbs}
                 else
                     winetricks_stats_init
                     # Otherwise user picked one or more real verbs.
                     case "${verbs}" in
                         prefix=*|arch=*)
-                            # prefix menu is special, it only returns one verb, and the
-                            # verb can contain spaces. If a 32bit wineprefix is created via
-                            # the GUI, this may have an "arch=* " prefix
-                            _W_arch=$(echo "${verbs}" | grep -o 'arch=.*' | cut -d' ' -f1)
-                            _W_prefix=$(echo "${verbs}" | grep -o 'prefix=.*')
-                            _W_prefix_name="${_W_prefix#*=}"
-                            if [ -n "${_W_arch}" ]; then
-                                execute_command "${_W_arch}"
-                            fi
+                            # Creating a prefix returns an arch verb separated by a
+                            # space (Zenity) or a newline (KDialog).
+                            _W_prefix="${verbs}"
+                            case "${verbs}" in
+                                arch=*[[:space:]]prefix=*)
+                                    _W_prefix="${verbs#*[[:space:]]}"
+                                    execute_command "${verbs%%[[:space:]]*}"
+                                    ;;
+                                arch=*) continue ;;
+                            esac
+                            _W_prefix_name="${_W_prefix#prefix=}"
                             execute_command "${_W_prefix}"
                             # after picking a prefix, want to land in main.
                             WINETRICKS_CURMENU=main ;;
