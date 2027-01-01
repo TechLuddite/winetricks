@@ -233,9 +233,11 @@ w_askpermission()
 w_info()
 {
     # If $WINETRICKS_SUPER_QUIET is set, w_info is a no-op:
-    if [ -z "${WINETRICKS_SUPER_QUIET}" ] ; then
-        printf '%s\n%b\n%s\n' "${W_TEXT_LINE}" "${@}" "${W_TEXT_LINE}" >&2
+    if [ -n "${WINETRICKS_SUPER_QUIET}" ] ; then
+        return 0
     fi
+
+    printf '%s\n%b\n%s\n' "${W_TEXT_LINE}" "${@}" "${W_TEXT_LINE}" >&2
 
     # kdialog doesn't allow a timeout unless you use --passivepopup
     if test "${W_OPT_UNATTENDED}"; then

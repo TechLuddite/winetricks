@@ -1,0 +1,314 @@
+#!/bin/sh
+# Unit tests for WINETRICKS_SUPER_QUIET and GUI popups (issue #2430)
+#
+# Sources src/winetricks as a library and calls w_info/w_warn/w_die/etc.
+# with stub zenity/kdialog/yad/qarma executables first in PATH. The stubs
+# record every invocation. Never invokes wine or opens GUI windows.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+set -eu
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+WINETRICKS="${REPO_ROOT}/src/winetricks"
+
+if [ ! -f "${WINETRICKS}" ]; then
+    echo "FAIL: ${WINETRICKS} not found" >&2
+    exit 1
+fi
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/winetricks-super-quiet-test.XXXXXXXX")"
+trap 'rm -rf "${TMP_ROOT}"' EXIT
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    WINETRICKS_SH="bash --posix"
+else
+    WINETRICKS_SH="sh"
+fi
+
+STUB_BIN="${TMP_ROOT}/bin"
+TEST_LOG_FILE="${TMP_ROOT}/gui.log"
+TEST_STDOUT="${TMP_ROOT}/stdout"
+TEST_STDERR="${TMP_ROOT}/stderr"
+TEST_DRIVER="${TMP_ROOT}/driver"
+TEST_MSG="super-quiet-test-message"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+mkdir -p "${STUB_BIN}" "${TMP_ROOT}/home" "${TMP_ROOT}/tmp"
+
+# Every stub appends "<name>|<arguments>" to ${TEST_LOG_FILE} and exits 0.
+for _stub in zenity kdialog yad qarma; do
+    cat <<'EOF' > "${STUB_BIN}/${_stub}"
+#!/bin/sh
+printf '%s|%s\n' "${0##*/}" "$*" >> "${TEST_LOG_FILE}"
+case "${1:-}" in
+    --version) echo "${0##*/} 1.0" ;;
+esac
+exit 0
+EOF
+    chmod +x "${STUB_BIN}/${_stub}"
+done
+
+# The driver sources winetricks as a library, sets the GUI state and runs "$@".
+# TEST_GUI is either a value for ${WINETRICKS_GUI}, or "detect:<arg>" to let
+# winetricks_detect_gui choose (<arg> is --gui, zenity or kdialog).
+cat <<'EOF' > "${TEST_DRIVER}"
+WINETRICKS_LIB=1
+. "${TEST_WINETRICKS}" >/dev/null 2>&1
+case "${TEST_GUI}" in
+    detect:*) winetricks_detect_gui "${TEST_GUI#detect:}" ;;
+    *) WINETRICKS_GUI="${TEST_GUI}" ;;
+esac
+W_OPT_UNATTENDED="${TEST_UNATTENDED}"
+"$@"
+EOF
+
+pass()
+{
+    PASS_COUNT=$((PASS_COUNT + 1))
+    echo "PASS: $1"
+}
+
+fail()
+{
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    echo "FAIL: $1" >&2
+    echo "      gui log:" >&2
+    sed 's/^/        /' "${TEST_LOG_FILE}" >&2
+}
+
+# Usage: run_driver quiet gui unattended function [args...]
+#   quiet:      "unset", "empty", or the value for ${WINETRICKS_SUPER_QUIET}
+#   gui:        see TEST_GUI above
+#   unattended: "" or 1
+# Sets ${DRIVER_STATUS}; output is in ${TEST_STDOUT}, ${TEST_STDERR} and ${TEST_LOG_FILE}.
+run_driver()
+{
+    _quiet="$1"
+    _gui="$2"
+    _unattended="$3"
+    shift 3
+
+    : > "${TEST_LOG_FILE}"
+    DRIVER_STATUS=0
+    (
+        unset DISPLAY WAYLAND_DISPLAY WINETRICKS_SUPER_QUIET WINETRICKS_GUI W_OPT_UNATTENDED
+        case "${_quiet}" in
+            unset) ;;
+            empty) WINETRICKS_SUPER_QUIET=""; export WINETRICKS_SUPER_QUIET ;;
+            *) WINETRICKS_SUPER_QUIET="${_quiet}"; export WINETRICKS_SUPER_QUIET ;;
+        esac
+        PATH="${STUB_BIN}:${PATH}"
+        HOME="${TMP_ROOT}/home"
+        TMPDIR="${TMP_ROOT}/tmp"
+        XDG_CURRENT_DESKTOP="${TEST_DESKTOP:-}"
+        TEST_WINETRICKS="${WINETRICKS}"
+        TEST_GUI="${_gui}"
+        TEST_UNATTENDED="${_unattended}"
+        export PATH HOME TMPDIR XDG_CURRENT_DESKTOP TEST_WINETRICKS TEST_GUI TEST_UNATTENDED TEST_LOG_FILE
+        # shellcheck disable=SC2086
+        ${WINETRICKS_SH} "${TEST_DRIVER}" "$@" > "${TEST_STDOUT}" 2> "${TEST_STDERR}"
+    ) || DRIVER_STATUS=$?
+}
+
+# Number of dialogs requested from GUI helper $1 (--version probes are not dialogs)
+dialog_count()
+{
+    grep "^$1|" "${TEST_LOG_FILE}" | grep -c -v "^$1|--version\$" || true
+}
+
+total_dialog_count()
+{
+    grep -c -v '|--version$' "${TEST_LOG_FILE}" || true
+}
+
+# Usage: expect_dialogs description helper count [required argument]
+# Exactly <count> dialogs in total, all of them from <helper>.
+expect_dialogs()
+{
+    _desc="$1"
+    _helper="$2"
+    _count="$3"
+    _arg="${4:-}"
+
+    if [ "$(total_dialog_count)" != "${_count}" ] || [ "$(dialog_count "${_helper}")" != "${_count}" ]; then
+        fail "${_desc}: expected ${_count} ${_helper} dialog(s), got $(dialog_count "${_helper}") of $(total_dialog_count) total"
+    elif [ -n "${_arg}" ] && ! grep "^${_helper}|" "${TEST_LOG_FILE}" | grep -q -e "${_arg}"; then
+        fail "${_desc}: ${_helper} was not called with ${_arg}"
+    else
+        pass "${_desc}"
+    fi
+}
+
+# Usage: expect_stderr description yes|no
+expect_stderr()
+{
+    if grep -q "${TEST_MSG}" "${TEST_STDERR}"; then
+        _seen=yes
+    else
+        _seen=no
+    fi
+
+    if [ "${_seen}" = "$2" ]; then
+        pass "$1"
+    else
+        fail "$1: message on stderr: ${_seen}, expected: $2"
+    fi
+}
+
+expect_status()
+{
+    if [ "${DRIVER_STATUS}" = "$2" ]; then
+        pass "$1"
+    else
+        fail "$1: exit status ${DRIVER_STATUS}, expected $2"
+    fi
+}
+
+###################################################################################################
+# w_info without WINETRICKS_SUPER_QUIET: message on stderr, and a popup if a GUI is in use
+###################################################################################################
+
+for quiet in unset empty; do
+    run_driver "${quiet}" none "" w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=none: no popup" zenity 0
+    expect_stderr "w_info quiet=${quiet} gui=none: prints message" yes
+
+    run_driver "${quiet}" none 1 w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=none unattended: no popup" zenity 0
+    expect_stderr "w_info quiet=${quiet} gui=none unattended: prints message" yes
+
+    run_driver "${quiet}" zenity "" w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=zenity: one popup" zenity 1 "--info .*--text=${TEST_MSG}"
+    expect_stderr "w_info quiet=${quiet} gui=zenity: prints message" yes
+
+    run_driver "${quiet}" zenity 1 w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=zenity unattended: one popup with timeout" zenity 1 "--timeout 5 --info"
+    expect_stderr "w_info quiet=${quiet} gui=zenity unattended: prints message" yes
+
+    run_driver "${quiet}" kdialog "" w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=kdialog: one popup" kdialog 1 "${TEST_MSG}"
+    expect_stderr "w_info quiet=${quiet} gui=kdialog: prints message" yes
+
+    run_driver "${quiet}" kdialog 1 w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=${quiet} gui=kdialog unattended: one passive popup" kdialog 1 "--passivepopup ${TEST_MSG} 5"
+    expect_stderr "w_info quiet=${quiet} gui=kdialog unattended: prints message" yes
+done
+
+###################################################################################################
+# w_info with WINETRICKS_SUPER_QUIET: a no-op, no message and no popup (issue #2430)
+###################################################################################################
+
+for quiet in 1 yes; do
+    for gui in none zenity kdialog; do
+        for unattended in "" 1; do
+            run_driver "${quiet}" "${gui}" "${unattended}" w_info "${TEST_MSG}"
+            expect_dialogs "w_info quiet=${quiet} gui=${gui} unattended=${unattended:-0}: no popup" zenity 0
+            expect_stderr "w_info quiet=${quiet} gui=${gui} unattended=${unattended:-0}: prints nothing" no
+            expect_status "w_info quiet=${quiet} gui=${gui} unattended=${unattended:-0}: returns 0" 0
+        done
+    done
+done
+
+###################################################################################################
+# yad and qarma are not GUI helpers winetricks supports: never called, whatever is set
+###################################################################################################
+
+for quiet in unset 1; do
+    for gui in yad qarma; do
+        run_driver "${quiet}" "${gui}" "" w_info "${TEST_MSG}"
+        expect_dialogs "w_info quiet=${quiet} gui=${gui}: no popup" "${gui}" 0
+    done
+done
+
+###################################################################################################
+# --gui: the helper picked by winetricks_detect_gui is used, and is silenced by WINETRICKS_SUPER_QUIET
+###################################################################################################
+
+for detect in "zenity:--gui:" "kdialog:--gui:KDE" "zenity:zenity:KDE" "kdialog:kdialog:"; do
+    helper="${detect%%:*}"
+    arg="${detect#*:}"
+    arg="${arg%%:*}"
+    TEST_DESKTOP="${detect##*:}"
+
+    run_driver unset "detect:${arg}" "" w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=unset detect=${arg} desktop=${TEST_DESKTOP:-none}: one ${helper} popup" "${helper}" 1 "${TEST_MSG}"
+
+    run_driver 1 "detect:${arg}" "" w_info "${TEST_MSG}"
+    expect_dialogs "w_info quiet=1 detect=${arg} desktop=${TEST_DESKTOP:-none}: no popup" "${helper}" 0
+    expect_stderr "w_info quiet=1 detect=${arg} desktop=${TEST_DESKTOP:-none}: prints nothing" no
+    if [ -s "${TEST_STDOUT}" ]; then
+        fail "w_info quiet=1 detect=${arg} desktop=${TEST_DESKTOP:-none}: unexpected stdout: $(cat "${TEST_STDOUT}")"
+    else
+        pass "w_info quiet=1 detect=${arg} desktop=${TEST_DESKTOP:-none}: no stdout"
+    fi
+done
+TEST_DESKTOP=""
+
+###################################################################################################
+# Unchanged: warnings, fatal errors and prompts still reach the GUI user with WINETRICKS_SUPER_QUIET
+###################################################################################################
+
+run_driver unset none "" w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=unset gui=none: no popup" zenity 0
+expect_stderr "w_warn quiet=unset gui=none: prints message" yes
+
+run_driver 1 none "" w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=1 gui=none: no popup" zenity 0
+expect_stderr "w_warn quiet=1 gui=none: prints nothing" no
+
+run_driver unset zenity "" w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=unset gui=zenity: one error popup" zenity 1 "--error .*--text=${TEST_MSG}"
+expect_stderr "w_warn quiet=unset gui=zenity: prints message" yes
+
+run_driver 1 zenity "" w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=1 gui=zenity: one error popup" zenity 1 "--error .*--text=${TEST_MSG}"
+
+run_driver 1 zenity 1 w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=1 gui=zenity unattended: one error popup with timeout" zenity 1 "--timeout 5 --error"
+
+run_driver 1 kdialog "" w_warn "${TEST_MSG}"
+expect_dialogs "w_warn quiet=1 gui=kdialog: one error popup" kdialog 1 "--error ${TEST_MSG}"
+
+run_driver 1 zenity "" w_die "${TEST_MSG}"
+expect_dialogs "w_die quiet=1 gui=zenity: one error popup" zenity 1 "--error .*--text=${TEST_MSG}"
+expect_status "w_die quiet=1 gui=zenity: exits 1" 1
+
+run_driver 1 kdialog "" w_die "${TEST_MSG}"
+expect_dialogs "w_die quiet=1 gui=kdialog: one error popup" kdialog 1 "--error ${TEST_MSG}"
+expect_status "w_die quiet=1 gui=kdialog: exits 1" 1
+
+run_driver 1 none "" w_die "${TEST_MSG}"
+expect_dialogs "w_die quiet=1 gui=none: no popup" zenity 0
+expect_status "w_die quiet=1 gui=none: exits 1" 1
+
+run_driver 1 zenity "" w_askpermission "${TEST_MSG}"
+expect_dialogs "w_askpermission quiet=1 gui=zenity: one question" zenity 1 "--question .*--text=${TEST_MSG}"
+expect_stderr "w_askpermission quiet=1 gui=zenity: prints message" yes
+expect_status "w_askpermission quiet=1 gui=zenity: returns 0" 0
+
+run_driver 1 kdialog "" w_askpermission "${TEST_MSG}"
+expect_dialogs "w_askpermission quiet=1 gui=kdialog: one question" kdialog 1 "--warningcontinuecancel ${TEST_MSG}"
+
+run_driver 1 zenity "" w_warn_cancel "${TEST_MSG}"
+expect_dialogs "w_warn_cancel quiet=1 gui=zenity: one popup" zenity 1 "--error .*--text=${TEST_MSG}"
+expect_stderr "w_warn_cancel quiet=1 gui=zenity: prints message" yes
+
+###################################################################################################
+
+echo
+echo "Passed: ${PASS_COUNT}"
+echo "Failed: ${FAIL_COUNT}"
+
+if [ "${FAIL_COUNT}" -ne 0 ]; then
+    exit 1
+fi
+
+echo "All WINETRICKS_SUPER_QUIET GUI tests passed."
