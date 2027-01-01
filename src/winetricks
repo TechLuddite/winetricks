@@ -19861,13 +19861,37 @@ load_winxp()
 winetricks_misc_exe()
 {
     _W_title="Select the executable to run"
-    _W_filter="*.exe *.msi *.msu"
+    # zenity/yad/qarma/matedialog expect "NAME | PATTERN1 PATTERN2 ..." and
+    # match globs case-sensitively on Linux; kdialog expects Qt name-filter
+    # syntax ("NAME (PATTERNS);;...") and translates '|' to '\n'.
+    _W_filter_zenity="Windows executables | *.[eE][xX][eE] *.[mM][sS][iI] *.[mM][sS][uU]"
+    _W_filter_all="All files | *"
+    _W_filter_kdialog="Windows executables (*.exe *.EXE *.msi *.MSI *.msu *.MSU);;All files (*)"
 
     case "${WINETRICKS_GUI}" in
-        *zenity) _W_exe="$("${WINETRICKS_GUI}" --file-selection --file-filter="${_W_filter}" --title="${_W_title}")" ;;
-        *kdialog) _W_exe="$("${WINETRICKS_GUI}" --getopenfilename "${HOME}" "${_W_filter}")" ;;
-        *) w_die "winetricks_misc_exe only support zenity/kdialog at this time" ;;
+        *zenity|*qarma|*matedialog)
+            _W_exe="$("${WINETRICKS_GUI}" --file-selection \
+                --file-filter="${_W_filter_zenity}" \
+                --file-filter="${_W_filter_all}" \
+                --title="${_W_title}")"
+            ;;
+        *yad)
+            _W_exe="$("${WINETRICKS_GUI}" --file \
+                --file-filter="${_W_filter_zenity}" \
+                --file-filter="${_W_filter_all}" \
+                --title="${_W_title}")"
+            ;;
+        *kdialog)
+            _W_exe="$("${WINETRICKS_GUI}" --title="${_W_title}" \
+                --getopenfilename "${HOME}" "${_W_filter_kdialog}")"
+            ;;
+        *) w_die "winetricks_misc_exe only supports zenity/yad/kdialog at this time" ;;
     esac
+
+    if [ -z "${_W_exe}" ]; then
+        return 0
+    fi
+
     # Using start.exe so that .exe/.msi/.msu will work without extra fuss
     "${WINE}" start.exe "$(w_winepath -w "${_W_exe}")"
 }

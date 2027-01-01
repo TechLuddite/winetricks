@@ -1,0 +1,373 @@
+#!/bin/sh
+#
+# Unit tests for winetricks_misc_exe() GUI file picker filter syntax
+# (issue #2555: executables hidden in GTK4/zenity4 file picker for
+# 'Run an arbitrary executable').
+#
+# Pure POSIX sh tests using mock dialog and wine stubs in a temporary
+# directory. Never launches any real GUI dialog, wine, or Desktop window.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ -f src/winetricks ]; then
+    TOP="${PWD}"
+elif [ -f ../src/winetricks ]; then
+    TOP="$(cd .. && pwd)"
+else
+    echo "ERROR: Run from the top of the winetricks source tree." >&2
+    exit 1
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+
+TMPDIR="${tmpdir}"
+export TMPDIR
+
+WINETRICKS_METADATA="${tmpdir}/metadata"
+export WINETRICKS_METADATA
+for _t_cat in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${WINETRICKS_METADATA}/${_t_cat}"
+done
+
+WINETRICKS_LIB=1
+export WINETRICKS_LIB
+_W_wine_not_needed=1
+export _W_wine_not_needed
+# shellcheck disable=SC1091
+. "${TOP}/src/winetricks"
+
+# Minimal restricted PATH so no real host zenity, yad, kdialog, or wine
+# binary can ever be discovered or launched.
+BASE_BIN="${tmpdir}/base-bin"
+mkdir -p "${BASE_BIN}"
+
+pass_count=0
+fail_count=0
+
+assert_eq()
+{
+    _t_name="$1"
+    _t_expected="$2"
+    _t_actual="$3"
+
+    if [ "${_t_actual}" = "${_t_expected}" ]; then
+        pass_count=$((pass_count + 1))
+        printf 'PASS: %s\n' "${_t_name}"
+    else
+        fail_count=$((fail_count + 1))
+        printf 'FAIL: %s\n  expected: [%s]\n  actual:   [%s]\n' \
+            "${_t_name}" "${_t_expected}" "${_t_actual}" >&2
+    fi
+}
+
+assert_not_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*)
+            fail_count=$((fail_count + 1))
+            printf 'FAIL: %s\n  forbidden substring: [%s]\n  actual:              [%s]\n' \
+                "${_t_name}" "${_t_needle}" "${_t_haystack}" >&2
+            ;;
+        *)
+            pass_count=$((pass_count + 1))
+            printf 'PASS: %s\n' "${_t_name}"
+            ;;
+    esac
+}
+
+assert_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*)
+            pass_count=$((pass_count + 1))
+            printf 'PASS: %s\n' "${_t_name}"
+            ;;
+        *)
+            fail_count=$((fail_count + 1))
+            printf 'FAIL: %s\n  expected substring: [%s]\n  actual:             [%s]\n' \
+                "${_t_name}" "${_t_needle}" "${_t_haystack}" >&2
+            ;;
+    esac
+}
+
+make_mock_dialog()
+{
+    _t_dir="$1"
+    _t_name="$2"
+    mkdir -p "${_t_dir}"
+    cat > "${_t_dir}/${_t_name}" <<'EOF'
+#!/bin/sh
+{
+    printf 'BIN=%s\n' "${0##*/}"
+    printf 'ARGC=%s\n' "$#"
+    _i=1
+    for _a in "$@"; do
+        printf 'ARG%s=%s\n' "${_i}" "${_a}"
+        _i=$((_i + 1))
+    done
+} > "${DIALOG_LOG}"
+if [ -n "${DIALOG_OUT}" ]; then
+    printf '%s\n' "${DIALOG_OUT}"
+fi
+exit "${DIALOG_RC:-0}"
+EOF
+    chmod +x "${_t_dir}/${_t_name}"
+}
+
+make_mock_wine()
+{
+    _t_dir="$1"
+    mkdir -p "${_t_dir}"
+    cat > "${_t_dir}/wine" <<'EOF'
+#!/bin/sh
+{
+    printf 'ARGC=%s\n' "$#"
+    _i=1
+    for _a in "$@"; do
+        printf 'ARG%s=%s\n' "${_i}" "${_a}"
+        _i=$((_i + 1))
+    done
+} > "${WINE_LOG}"
+EOF
+    chmod +x "${_t_dir}/wine"
+}
+
+read_log()
+{
+    if [ -f "$1" ]; then
+        cat "$1"
+    fi
+}
+
+MOCK_BIN="${tmpdir}/mock-bin"
+make_mock_dialog "${MOCK_BIN}" "zenity"
+make_mock_dialog "${MOCK_BIN}" "yad"
+make_mock_dialog "${MOCK_BIN}" "qarma"
+make_mock_dialog "${MOCK_BIN}" "matedialog"
+make_mock_dialog "${MOCK_BIN}" "kdialog"
+make_mock_wine "${MOCK_BIN}"
+
+CUSTOM_BIN="${tmpdir}/custom-dir"
+make_mock_dialog "${CUSTOM_BIN}" "zenity"
+make_mock_dialog "${CUSTOM_BIN}" "yad"
+make_mock_dialog "${CUSTOM_BIN}" "kdialog"
+
+FAKE_HOME="${tmpdir}/home-user"
+mkdir -p "${FAKE_HOME}"
+
+SAMPLE_EXE="${FAKE_HOME}/My Installers/SETUP.EXE"
+SAMPLE_WIN_EXE='Z:\home-user\My Installers\SETUP.EXE'
+
+# Run winetricks_misc_exe in an isolated subshell with mock PATH, HOME, WINE,
+# and stubbed w_winepath / w_die.
+run_misc_exe_case()
+{
+    _t_gui="$1"
+    _t_dialog_out="$2"
+    _t_dialog_rc="$3"
+    _t_dialog_log="$4"
+    _t_wine_log="$5"
+    _t_err_log="$6"
+
+    (
+        PATH="${MOCK_BIN}:${BASE_BIN}"
+        export PATH
+        HOME="${FAKE_HOME}"
+        export HOME
+        WINETRICKS_GUI="${_t_gui}"
+        export WINETRICKS_GUI
+        WINE="${MOCK_BIN}/wine"
+        export WINE
+        DIALOG_OUT="${_t_dialog_out}"
+        export DIALOG_OUT
+        DIALOG_RC="${_t_dialog_rc}"
+        export DIALOG_RC
+        DIALOG_LOG="${_t_dialog_log}"
+        export DIALOG_LOG
+        WINE_LOG="${_t_wine_log}"
+        export WINE_LOG
+
+        # shellcheck disable=SC2317,SC2329
+        w_winepath()
+        {
+            if [ "$1" = "-w" ] && [ "$2" = "${SAMPLE_EXE}" ]; then
+                printf '%s\n' "${SAMPLE_WIN_EXE}"
+            else
+                printf 'WIN:%s\n' "$2"
+            fi
+        }
+
+        # shellcheck disable=SC2317,SC2329
+        w_die()
+        {
+            printf 'DIE:%s\n' "$*" >&2
+            exit 1
+        }
+
+        winetricks_misc_exe
+    ) 2>"${_t_err_log}"
+}
+
+EXP_TITLE="Select the executable to run"
+EXP_ZENITY_FILTER="Windows executables | *.[eE][xX][eE] *.[mM][sS][iI] *.[mM][sS][uU]"
+EXP_ALL_FILTER="All files | *"
+EXP_KDIALOG_FILTER="Windows executables (*.exe *.EXE *.msi *.MSI *.msu *.MSU);;All files (*)"
+
+# ---------------------------------------------------------------------------
+# 1. Zenity-compatible dialogs (--file-selection): zenity, /path/zenity,
+#    qarma, matedialog.
+# ---------------------------------------------------------------------------
+test_zenity_style()
+{
+    _t_label="$1"
+    _t_gui_val="$2"
+    _t_exp_bin="$3"
+    _t_mode_flag="$4"
+
+    _t_dir="${tmpdir}/case-${_t_label}"
+    mkdir -p "${_t_dir}"
+    _t_dlog="${_t_dir}/dialog.log"
+    _t_wlog="${_t_dir}/wine.log"
+    _t_elog="${_t_dir}/err.log"
+
+    run_misc_exe_case "${_t_gui_val}" "${SAMPLE_EXE}" "0" "${_t_dlog}" "${_t_wlog}" "${_t_elog}"
+    _t_rc=$?
+    assert_eq "${_t_label}: exit 0" "0" "${_t_rc}"
+
+    _t_exp_dialog="$(printf 'BIN=%s\nARGC=4\nARG1=%s\nARG2=--file-filter=%s\nARG3=--file-filter=%s\nARG4=--title=%s' \
+        "${_t_exp_bin}" "${_t_mode_flag}" "${EXP_ZENITY_FILTER}" "${EXP_ALL_FILTER}" "${EXP_TITLE}")"
+    assert_eq "${_t_label}: exact dialog argv" "${_t_exp_dialog}" "$(read_log "${_t_dlog}")"
+
+    _t_exp_wine="$(printf 'ARGC=2\nARG1=start.exe\nARG2=%s' "${SAMPLE_WIN_EXE}")"
+    assert_eq "${_t_label}: launches wine start.exe with selected file" "${_t_exp_wine}" "$(read_log "${_t_wlog}")"
+}
+
+test_zenity_style "zenity" "zenity" "zenity" "--file-selection"
+test_zenity_style "zenity-fullpath" "${CUSTOM_BIN}/zenity" "zenity" "--file-selection"
+test_zenity_style "qarma" "qarma" "qarma" "--file-selection"
+test_zenity_style "matedialog" "matedialog" "matedialog" "--file-selection"
+
+# ---------------------------------------------------------------------------
+# 2. YAD (--file with identical NAME | PATTERN1 PATTERN2 ... filter syntax).
+# ---------------------------------------------------------------------------
+test_zenity_style "yad" "yad" "yad" "--file"
+test_zenity_style "yad-fullpath" "${CUSTOM_BIN}/yad" "yad" "--file"
+
+# ---------------------------------------------------------------------------
+# 3. KDialog (--title=... --getopenfilename <HOME> "<Qt filter>").
+# ---------------------------------------------------------------------------
+test_kdialog_style()
+{
+    _t_label="$1"
+    _t_gui_val="$2"
+
+    _t_dir="${tmpdir}/case-${_t_label}"
+    mkdir -p "${_t_dir}"
+    _t_dlog="${_t_dir}/dialog.log"
+    _t_wlog="${_t_dir}/wine.log"
+    _t_elog="${_t_dir}/err.log"
+
+    run_misc_exe_case "${_t_gui_val}" "${SAMPLE_EXE}" "0" "${_t_dlog}" "${_t_wlog}" "${_t_elog}"
+    _t_rc=$?
+    assert_eq "${_t_label}: exit 0" "0" "${_t_rc}"
+
+    _t_exp_dialog="$(printf 'BIN=kdialog\nARGC=4\nARG1=--title=%s\nARG2=--getopenfilename\nARG3=%s\nARG4=%s' \
+        "${EXP_TITLE}" "${FAKE_HOME}" "${EXP_KDIALOG_FILTER}")"
+    assert_eq "${_t_label}: exact dialog argv" "${_t_exp_dialog}" "$(read_log "${_t_dlog}")"
+
+    # kdialog converts '|' into '\n'; ensure Qt filter string never contains '|'.
+    assert_not_contains "${_t_label}: filter has no zenity pipe separator" "|" "${EXP_KDIALOG_FILTER}"
+
+    _t_exp_wine="$(printf 'ARGC=2\nARG1=start.exe\nARG2=%s' "${SAMPLE_WIN_EXE}")"
+    assert_eq "${_t_label}: launches wine start.exe with selected file" "${_t_exp_wine}" "$(read_log "${_t_wlog}")"
+}
+
+test_kdialog_style "kdialog" "kdialog"
+test_kdialog_style "kdialog-fullpath" "${CUSTOM_BIN}/kdialog"
+
+# ---------------------------------------------------------------------------
+# 4. Verify glob patterns extracted from the zenity filter match all case
+#    variants of .exe/.msi/.msu and exclude unrelated extensions.
+# ---------------------------------------------------------------------------
+_t_patterns="${EXP_ZENITY_FILTER#*| }"
+
+matches_zenity_filter()
+{
+    _t_candidate="$1"
+    # shellcheck disable=SC2086
+    for _t_pat in ${_t_patterns}; do
+        # shellcheck disable=SC2254
+        case "${_t_candidate}" in
+            ${_t_pat}) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+for _t_good in setup.exe SETUP.EXE Setup.Exe installer.msi INSTALLER.MSI Patch.Msi update.msu UPDATE.MSU Update.MsU; do
+    if matches_zenity_filter "${_t_good}"; then
+        _t_matched="yes"
+    else
+        _t_matched="no"
+    fi
+    assert_eq "glob matches ${_t_good}" "yes" "${_t_matched}"
+done
+
+for _t_bad in readme.txt archive.zip script.sh installer.exe.bak notes.msi2; do
+    if matches_zenity_filter "${_t_bad}"; then
+        _t_matched="yes"
+    else
+        _t_matched="no"
+    fi
+    assert_eq "glob excludes ${_t_bad}" "no" "${_t_matched}"
+done
+
+# ---------------------------------------------------------------------------
+# 5. Dialog cancel (empty selection, exit 1) must not launch wine.
+# ---------------------------------------------------------------------------
+for _t_cancel_gui in zenity yad kdialog; do
+    _t_dir="${tmpdir}/case-cancel-${_t_cancel_gui}"
+    mkdir -p "${_t_dir}"
+    _t_dlog="${_t_dir}/dialog.log"
+    _t_wlog="${_t_dir}/wine.log"
+    _t_elog="${_t_dir}/err.log"
+
+    run_misc_exe_case "${_t_cancel_gui}" "" "1" "${_t_dlog}" "${_t_wlog}" "${_t_elog}"
+    _t_rc=$?
+    assert_eq "cancel (${_t_cancel_gui}): exit 0" "0" "${_t_rc}"
+    assert_eq "cancel (${_t_cancel_gui}): wine not invoked" "" "$(read_log "${_t_wlog}")"
+done
+
+# ---------------------------------------------------------------------------
+# 6. Unsupported WINETRICKS_GUI fails cleanly via w_die without launching wine.
+# ---------------------------------------------------------------------------
+_t_dir="${tmpdir}/case-unsupported"
+mkdir -p "${_t_dir}"
+_t_dlog="${_t_dir}/dialog.log"
+_t_wlog="${_t_dir}/wine.log"
+_t_elog="${_t_dir}/err.log"
+
+run_misc_exe_case "xmessage" "" "0" "${_t_dlog}" "${_t_wlog}" "${_t_elog}"
+_t_rc=$?
+assert_eq "unsupported GUI: non-zero exit" "1" "${_t_rc}"
+assert_contains "unsupported GUI: w_die diagnostic" "DIE:winetricks_misc_exe only supports" "$(read_log "${_t_elog}")"
+assert_eq "unsupported GUI: wine not invoked" "" "$(read_log "${_t_wlog}")"
+
+printf '\nSummary: %d passed, %d failed\n' "${pass_count}" "${fail_count}"
+if [ "${fail_count}" -ne 0 ]; then
+    exit 1
+fi
+exit 0
