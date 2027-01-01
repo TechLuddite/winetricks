@@ -20036,6 +20036,84 @@ winetricks_stats_log_command()
     unset _W_LOGDIR
 }
 
+# Escape positional parameters into a single shell-quoted command string for
+# terminal emulators that parse their command argument via g_shell_parse_argv.
+winetricks_shell_escape_args()
+{
+    _W_escaped_args=""
+    for _W_arg in "$@"; do
+        _W_quoted="$(printf '%s' "${_W_arg}" | sed -e "s/'/'\\\\''/g")"
+        if [ -n "${_W_escaped_args}" ]; then
+            _W_escaped_args="${_W_escaped_args} '${_W_quoted}'"
+        else
+            _W_escaped_args="'${_W_quoted}'"
+        fi
+    done
+    printf '%s' "${_W_escaped_args}"
+    unset _W_escaped_args _W_arg _W_quoted
+}
+
+# Resolve a terminal emulator candidate to an executable file path,
+# rejecting shell builtins, directories, and non-executable paths.
+winetricks_resolve_terminal()
+{
+    _W_term_candidate="$1"
+    if [ -z "${_W_term_candidate}" ]; then
+        return 1
+    fi
+
+    _W_term_resolved="$(command -v -- "${_W_term_candidate}" 2>/dev/null)" || return 1
+    case "${_W_term_resolved}" in
+        */*)
+            if [ -x "${_W_term_resolved}" ] && [ ! -d "${_W_term_resolved}" ]; then
+                printf '%s\n' "${_W_term_resolved}"
+                return 0
+            fi
+            ;;
+    esac
+    return 1
+}
+
+# Launch a resolved terminal emulator with optional command and arguments,
+# using each terminal's native argument-passing convention.
+winetricks_launch_terminal()
+{
+    _W_term_cmd="$1"
+    shift
+
+    if [ "$#" -eq 0 ]; then
+        WINEDEBUG=-all "${_W_term_cmd}"
+        return "$?"
+    fi
+
+    _W_term_name="${_W_term_cmd##*/}"
+    case "${_W_term_name}" in
+        xdg-terminal-exec|ptyxis|kgx|gnome-terminal|kitty|foot|footclient)
+            WINEDEBUG=-all "${_W_term_cmd}" -- "$@"
+            ;;
+        wezterm)
+            WINEDEBUG=-all "${_W_term_cmd}" start -- "$@"
+            ;;
+        xfce4-terminal|mate-terminal|terminator)
+            WINEDEBUG=-all "${_W_term_cmd}" -x "$@"
+            ;;
+        lxterminal|tilix)
+            _W_cmd_str="$(winetricks_shell_escape_args "$@")"
+            WINEDEBUG=-all "${_W_term_cmd}" -e "${_W_cmd_str}"
+            ;;
+        sakura)
+            _W_cmd_str="$(winetricks_shell_escape_args "$@")"
+            WINEDEBUG=-all "${_W_term_cmd}" -x "${_W_cmd_str}"
+            ;;
+        konsole|alacritty|ghostty|urxvt|rxvt|st|Terminal|xterm|x-terminal-emulator)
+            WINEDEBUG=-all "${_W_term_cmd}" -e "$@"
+            ;;
+        *)
+            WINEDEBUG=-all "${_W_term_cmd}" -e "$@"
+            ;;
+    esac
+}
+
 # Launch a new terminal window if in GUI, or
 # spawn a shell in the current window if command line.
 # New shell contains proper WINEPREFIX and WINE environment variables.
@@ -20043,33 +20121,38 @@ winetricks_stats_log_command()
 winetricks_shell()
 {
     (
-        _W_escape() { printf "'%s'\\n" "$(printf '%s' "$1" | sed -e "s/'/'\\\\''/g")"; }
-
         w_try_cd "${W_DRIVE_C}"
-        export WINE
+        export WINE WINEPREFIX
 
         case ${WINETRICKS_GUI} in
             none)
-                WINEDEBUG=-all ${SHELL} "${@}"
+                if [ "$#" -gt 0 ]; then
+                    WINEDEBUG=-all "$@"
+                else
+                    WINEDEBUG=-all "${SHELL:-/bin/sh}"
+                fi
                 ;;
             *)
-                for term in gnome-terminal konsole Terminal xterm; do
-                    if test "$(command -v ${term} 2>/dev/null)"; then
-                        if [ -n "${*}" ]; then
-                            # Convert the list of arguments into a single
-                            # string while single quoting each argument.
-                            _W_args=""
-                            for arg in "$@"; do
-                                _W_args="${_W_args}$(_W_escape "${arg}") "
-                            done
+                _W_term_cmd=""
+                if [ -n "${TERMINAL}" ]; then
+                    _W_term_cmd="$(winetricks_resolve_terminal "${TERMINAL}")" || _W_term_cmd=""
+                fi
 
-                            WINEDEBUG=-all ${term} -e "${_W_args}"
-                        else
-                            WINEDEBUG=-all ${term}
-                        fi
-                        break
-                    fi
-                done
+                if [ -z "${_W_term_cmd}" ]; then
+                    for _W_term in xdg-terminal-exec x-terminal-emulator ptyxis kgx \
+                        gnome-terminal konsole xfce4-terminal mate-terminal tilix \
+                        alacritty kitty ghostty wezterm foot footclient \
+                        lxterminal sakura terminator urxvt rxvt st Terminal xterm; do
+                        _W_term_cmd="$(winetricks_resolve_terminal "${_W_term}")" && break
+                        _W_term_cmd=""
+                    done
+                fi
+
+                if [ -z "${_W_term_cmd}" ]; then
+                    w_die "No supported terminal emulator found. Please install xdg-terminal-exec or a terminal emulator, or set the TERMINAL environment variable."
+                fi
+
+                winetricks_launch_terminal "${_W_term_cmd}" "$@"
                 ;;
         esac
     )

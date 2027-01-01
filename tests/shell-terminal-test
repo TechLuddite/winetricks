@@ -1,0 +1,402 @@
+#!/bin/sh
+#
+# Unit tests for winetricks_shell() terminal emulator detection and dispatch
+# (issue #2548: 'Run a Wine cmd shell' / 'Run a commandline shell' silently
+# fails on modern terminal emulators).
+#
+# Pure POSIX sh tests using a restricted temporary PATH with mock terminal
+# stub scripts only. Does not launch any real terminal, wine, or GUI window.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ -f src/winetricks ]; then
+    TOP="${PWD}"
+elif [ -f ../src/winetricks ]; then
+    TOP="$(cd .. && pwd)"
+else
+    echo "ERROR: Run from the top of the winetricks source tree." >&2
+    exit 1
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+
+TMPDIR="${tmpdir}"
+export TMPDIR
+
+WINETRICKS_METADATA="${tmpdir}/metadata"
+export WINETRICKS_METADATA
+for _t_cat in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${WINETRICKS_METADATA}/${_t_cat}"
+done
+
+WINETRICKS_LIB=1
+export WINETRICKS_LIB
+_W_wine_not_needed=1
+export _W_wine_not_needed
+# shellcheck disable=SC1091
+. "${TOP}/src/winetricks"
+
+# Build a minimal restricted PATH base containing only sed so no real host
+# terminal emulator or GUI binary can ever be discovered or executed.
+SED_BIN="$(command -v sed)"
+BASE_BIN="${tmpdir}/base-bin"
+mkdir -p "${BASE_BIN}"
+ln -s "${SED_BIN}" "${BASE_BIN}/sed"
+
+pass_count=0
+fail_count=0
+
+assert_eq()
+{
+    _t_name="$1"
+    _t_expected="$2"
+    _t_actual="$3"
+
+    if [ "${_t_actual}" = "${_t_expected}" ]; then
+        pass_count=$((pass_count + 1))
+        printf 'PASS: %s\n' "${_t_name}"
+    else
+        fail_count=$((fail_count + 1))
+        printf 'FAIL: %s\n  expected: [%s]\n  actual:   [%s]\n' \
+            "${_t_name}" "${_t_expected}" "${_t_actual}" >&2
+    fi
+}
+
+assert_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*)
+            pass_count=$((pass_count + 1))
+            printf 'PASS: %s\n' "${_t_name}"
+            ;;
+        *)
+            fail_count=$((fail_count + 1))
+            printf 'FAIL: %s\n  expected substring: [%s]\n  actual:             [%s]\n' \
+                "${_t_name}" "${_t_needle}" "${_t_haystack}" >&2
+            ;;
+    esac
+}
+
+# Create a mock executable that records its invocation name, cwd, relevant
+# environment variables, and exact argv vector to ${MOCK_LOG}.
+make_mock_bin()
+{
+    _t_dir="$1"
+    _t_name="$2"
+    mkdir -p "${_t_dir}"
+    cat > "${_t_dir}/${_t_name}" <<'EOF'
+#!/bin/sh
+{
+    printf 'BIN=%s\n' "${0##*/}"
+    printf 'PWD=%s\n' "$(pwd)"
+    printf 'WINEDEBUG=%s\n' "${WINEDEBUG:-<unset>}"
+    printf 'WINE=%s\n' "${WINE:-<unset>}"
+    printf 'WINEPREFIX=%s\n' "${WINEPREFIX:-<unset>}"
+    printf 'ARGC=%s\n' "$#"
+    _i=1
+    for _a in "$@"; do
+        printf 'ARG%s=%s\n' "${_i}" "${_a}"
+        _i=$((_i + 1))
+    done
+} > "${MOCK_LOG}"
+EOF
+    chmod +x "${_t_dir}/${_t_name}"
+}
+
+# Prepare a prefix directory with spaces in its path to test quoting everywhere.
+PREFIX_SPACES="${tmpdir}/My Prefix"
+DRIVE_C_SPACES="${PREFIX_SPACES}/drive_c"
+mkdir -p "${DRIVE_C_SPACES}"
+
+WINE_SPACES="${tmpdir}/My Wine Dir/wine"
+mkdir -p "${tmpdir}/My Wine Dir"
+make_mock_bin "${tmpdir}/My Wine Dir" "wine"
+
+SHELL_STUB="${tmpdir}/mock-shell"
+make_mock_bin "${tmpdir}" "mock-shell"
+
+# Helper to run winetricks_shell in an isolated subshell with restricted PATH.
+run_shell_case()
+{
+    _t_bin_dir="$1"
+    _t_gui="$2"
+    _t_terminal="$3"
+    _t_log="$4"
+    _t_err="$5"
+    shift 5
+
+    (
+        PATH="${_t_bin_dir}:${BASE_BIN}"
+        export PATH
+        WINETRICKS_GUI="${_t_gui}"
+        export WINETRICKS_GUI
+        WINEPREFIX="${PREFIX_SPACES}"
+        export WINEPREFIX
+        W_DRIVE_C="${DRIVE_C_SPACES}"
+        export W_DRIVE_C
+        WINE="${WINE_SPACES}"
+        export WINE
+        SHELL="${SHELL_STUB}"
+        export SHELL
+        MOCK_LOG="${_t_log}"
+        export MOCK_LOG
+        if [ "${_t_terminal}" = "__UNSET__" ]; then
+            unset TERMINAL
+        else
+            TERMINAL="${_t_terminal}"
+            export TERMINAL
+        fi
+        winetricks_shell "$@"
+    ) 2>"${_t_err}"
+}
+
+read_log()
+{
+    if [ -f "$1" ]; then
+        cat "$1"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. Direct-argv terminals: verify both no-arg (shell) and with-args (winecmd
+#    with spaces and single quotes) invocations.
+# ---------------------------------------------------------------------------
+test_direct_terminal()
+{
+    _t_term="$1"
+    _t_flag1="$2"
+    _t_flag2="$3"
+
+    _t_case_dir="${tmpdir}/case-${_t_term}"
+    _t_bin="${_t_case_dir}/bin"
+    _t_log_noarg="${_t_case_dir}/noarg.log"
+    _t_err_noarg="${_t_case_dir}/noarg.err"
+    _t_log_args="${_t_case_dir}/args.log"
+    _t_err_args="${_t_case_dir}/args.err"
+
+    make_mock_bin "${_t_bin}" "${_t_term}"
+
+    # No-argument shell invocation
+    run_shell_case "${_t_bin}" "gui" "__UNSET__" "${_t_log_noarg}" "${_t_err_noarg}"
+    _t_rc=$?
+    assert_eq "${_t_term} (shell): exit 0" "0" "${_t_rc}"
+    _t_exp_noarg="$(printf 'BIN=%s\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=0' \
+        "${_t_term}" "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}")"
+    assert_eq "${_t_term} (shell): exact invocation" "${_t_exp_noarg}" "$(read_log "${_t_log_noarg}")"
+
+    # Command with spaces in wine path and argument with spaces + single quote
+    _t_extra="arg with 'quote' and space"
+    run_shell_case "${_t_bin}" "gui" "__UNSET__" "${_t_log_args}" "${_t_err_args}" \
+        "${WINE_SPACES}" "cmd.exe" "${_t_extra}"
+    _t_rc=$?
+    assert_eq "${_t_term} (winecmd): exit 0" "0" "${_t_rc}"
+
+    if [ -n "${_t_flag2}" ]; then
+        _t_exp_args="$(printf 'BIN=%s\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=5\nARG1=%s\nARG2=%s\nARG3=%s\nARG4=cmd.exe\nARG5=%s' \
+            "${_t_term}" "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" \
+            "${_t_flag1}" "${_t_flag2}" "${WINE_SPACES}" "${_t_extra}")"
+    else
+        _t_exp_args="$(printf 'BIN=%s\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=4\nARG1=%s\nARG2=%s\nARG3=cmd.exe\nARG4=%s' \
+            "${_t_term}" "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" \
+            "${_t_flag1}" "${WINE_SPACES}" "${_t_extra}")"
+    fi
+    assert_eq "${_t_term} (winecmd): exact argv preserved" "${_t_exp_args}" "$(read_log "${_t_log_args}")"
+}
+
+# -- "$@" terminals
+for _t_name in xdg-terminal-exec ptyxis kgx gnome-terminal kitty foot footclient; do
+    test_direct_terminal "${_t_name}" "--" ""
+done
+
+# start -- "$@" terminal
+test_direct_terminal "wezterm" "start" "--"
+
+# -x "$@" terminals
+for _t_name in xfce4-terminal mate-terminal terminator; do
+    test_direct_terminal "${_t_name}" "-x" ""
+done
+
+# -e "$@" terminals
+for _t_name in konsole alacritty ghostty urxvt rxvt st Terminal xterm x-terminal-emulator; do
+    test_direct_terminal "${_t_name}" "-e" ""
+done
+
+# ---------------------------------------------------------------------------
+# 2. Single-string shell-parsed terminals (lxterminal, tilix, sakura):
+#    verify single-quoted command string round-trips spaces and quotes cleanly.
+# ---------------------------------------------------------------------------
+test_string_terminal()
+{
+    _t_term="$1"
+    _t_flag="$2"
+
+    _t_case_dir="${tmpdir}/case-${_t_term}"
+    _t_bin="${_t_case_dir}/bin"
+    _t_log_noarg="${_t_case_dir}/noarg.log"
+    _t_err_noarg="${_t_case_dir}/noarg.err"
+    _t_log_args="${_t_case_dir}/args.log"
+    _t_err_args="${_t_case_dir}/args.err"
+
+    make_mock_bin "${_t_bin}" "${_t_term}"
+
+    run_shell_case "${_t_bin}" "gui" "__UNSET__" "${_t_log_noarg}" "${_t_err_noarg}"
+    _t_rc=$?
+    assert_eq "${_t_term} (shell): exit 0" "0" "${_t_rc}"
+    _t_exp_noarg="$(printf 'BIN=%s\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=0' \
+        "${_t_term}" "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}")"
+    assert_eq "${_t_term} (shell): exact invocation" "${_t_exp_noarg}" "$(read_log "${_t_log_noarg}")"
+
+    _t_extra="arg with 'quote' and space"
+    run_shell_case "${_t_bin}" "gui" "__UNSET__" "${_t_log_args}" "${_t_err_args}" \
+        "${WINE_SPACES}" "cmd.exe" "${_t_extra}"
+    _t_rc=$?
+    assert_eq "${_t_term} (winecmd): exit 0" "0" "${_t_rc}"
+
+    _t_expected_str="'${WINE_SPACES}' 'cmd.exe' 'arg with '\\''quote'\\'' and space'"
+    _t_exp_args="$(printf 'BIN=%s\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=2\nARG1=%s\nARG2=%s' \
+        "${_t_term}" "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" \
+        "${_t_flag}" "${_t_expected_str}")"
+    assert_eq "${_t_term} (winecmd): shell-quoted single string" "${_t_exp_args}" "$(read_log "${_t_log_args}")"
+}
+
+test_string_terminal "lxterminal" "-e"
+test_string_terminal "tilix" "-e"
+test_string_terminal "sakura" "-x"
+
+# ---------------------------------------------------------------------------
+# 3. $TERMINAL dispatch and precedence tests
+# ---------------------------------------------------------------------------
+_t_prec_dir="${tmpdir}/case-precedence"
+_t_prec_bin="${_t_prec_dir}/bin"
+make_mock_bin "${_t_prec_bin}" "xdg-terminal-exec"
+make_mock_bin "${_t_prec_bin}" "xterm"
+make_mock_bin "${_t_prec_bin}" "kitty"
+
+# 3a. When TERMINAL is unset, xdg-terminal-exec wins over xterm and kitty
+run_shell_case "${_t_prec_bin}" "gui" "__UNSET__" "${_t_prec_dir}/xte.log" "${_t_prec_dir}/xte.err" \
+    "${WINE_SPACES}" "cmd.exe"
+assert_contains "precedence: xdg-terminal-exec preferred when TERMINAL unset" \
+    "BIN=xdg-terminal-exec" "$(read_log "${_t_prec_dir}/xte.log")"
+
+# 3b. When TERMINAL=kitty is set, it overrides xdg-terminal-exec and uses kitty's '--'
+run_shell_case "${_t_prec_bin}" "gui" "kitty" "${_t_prec_dir}/term-kitty.log" "${_t_prec_dir}/term-kitty.err" \
+    "${WINE_SPACES}" "cmd.exe"
+_t_exp_kitty="$(printf 'BIN=kitty\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=3\nARG1=--\nARG2=%s\nARG3=cmd.exe' \
+    "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" "${WINE_SPACES}")"
+assert_eq "TERMINAL=kitty overrides xdg-terminal-exec with --" \
+    "${_t_exp_kitty}" "$(read_log "${_t_prec_dir}/term-kitty.log")"
+
+# 3c. TERMINAL as absolute path containing spaces (wezterm -> start --)
+_t_spaced_term_dir="${tmpdir}/My Term Dir"
+make_mock_bin "${_t_spaced_term_dir}" "wezterm"
+run_shell_case "${_t_prec_bin}" "gui" "${_t_spaced_term_dir}/wezterm" \
+    "${_t_prec_dir}/term-wezterm.log" "${_t_prec_dir}/term-wezterm.err" \
+    "${WINE_SPACES}" "cmd.exe"
+_t_exp_wez="$(printf 'BIN=wezterm\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=4\nARG1=start\nARG2=--\nARG3=%s\nARG4=cmd.exe' \
+    "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" "${WINE_SPACES}")"
+assert_eq "TERMINAL with spaces in path dispatches by basename (wezterm)" \
+    "${_t_exp_wez}" "$(read_log "${_t_prec_dir}/term-wezterm.log")"
+
+# 3d. TERMINAL set to unknown custom terminal falls back to -e "$@"
+make_mock_bin "${_t_prec_bin}" "my-custom-term"
+run_shell_case "${_t_prec_bin}" "gui" "my-custom-term" \
+    "${_t_prec_dir}/term-custom.log" "${_t_prec_dir}/term-custom.err" \
+    "${WINE_SPACES}" "cmd.exe"
+_t_exp_custom="$(printf 'BIN=my-custom-term\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=3\nARG1=-e\nARG2=%s\nARG3=cmd.exe' \
+    "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}" "${WINE_SPACES}")"
+assert_eq "TERMINAL=my-custom-term uses -e fallback" \
+    "${_t_exp_custom}" "$(read_log "${_t_prec_dir}/term-custom.log")"
+
+# 3e. Invalid TERMINAL values (missing, non-executable, directory, builtin) fall back cleanly
+printf '#!/bin/sh\nexit 0\n' > "${_t_prec_bin}/not-exec"
+chmod -x "${_t_prec_bin}/not-exec"
+for _t_bad in "no-such-terminal" "${_t_prec_bin}/not-exec" "${_t_prec_bin}" "cd"; do
+    _t_bad_log="${_t_prec_dir}/bad-$(printf '%s' "${_t_bad}" | sed 's/[^a-zA-Z0-9]/_/g').log"
+    _t_bad_err="${_t_bad_log}.err"
+    run_shell_case "${_t_prec_bin}" "gui" "${_t_bad}" "${_t_bad_log}" "${_t_bad_err}" \
+        "${WINE_SPACES}" "cmd.exe"
+    assert_contains "invalid TERMINAL (${_t_bad}) falls back to xdg-terminal-exec" \
+        "BIN=xdg-terminal-exec" "$(read_log "${_t_bad_log}")"
+done
+
+# 3f. foot is preferred over footclient when both exist (footclient needs server)
+_t_foot_dir="${tmpdir}/case-foot-order"
+make_mock_bin "${_t_foot_dir}/bin" "foot"
+make_mock_bin "${_t_foot_dir}/bin" "footclient"
+run_shell_case "${_t_foot_dir}/bin" "gui" "__UNSET__" \
+    "${_t_foot_dir}/foot.log" "${_t_foot_dir}/foot.err" "${WINE_SPACES}" "cmd.exe"
+assert_contains "precedence: foot preferred over footclient" \
+    "BIN=foot" "$(read_log "${_t_foot_dir}/foot.log")"
+
+# ---------------------------------------------------------------------------
+# 4. No terminal emulator found: non-zero exit + explicit warning + GUI error
+# ---------------------------------------------------------------------------
+_t_none_dir="${tmpdir}/case-no-terminal"
+mkdir -p "${_t_none_dir}/empty-bin"
+
+# 4a. Non-silent error to stderr and non-zero exit
+run_shell_case "${_t_none_dir}/empty-bin" "gui" "__UNSET__" \
+    "${_t_none_dir}/none.log" "${_t_none_dir}/none.err" "${WINE_SPACES}" "cmd.exe"
+_t_rc=$?
+assert_eq "no terminal found: returns non-zero (1)" "1" "${_t_rc}"
+_t_err_text="$(read_log "${_t_none_dir}/none.err")"
+assert_contains "no terminal found: emits explicit terminal error" \
+    "No supported terminal emulator found" "${_t_err_text}"
+assert_contains "no terminal found: mentions xdg-terminal-exec" \
+    "xdg-terminal-exec" "${_t_err_text}"
+assert_contains "no terminal found: mentions TERMINAL" \
+    "TERMINAL" "${_t_err_text}"
+
+# 4b. With WINETRICKS_GUI=zenity and mock zenity stub, GUI error dialog is invoked
+make_mock_bin "${_t_none_dir}/zenity-bin" "zenity"
+run_shell_case "${_t_none_dir}/zenity-bin" "zenity" "__UNSET__" \
+    "${_t_none_dir}/zenity.log" "${_t_none_dir}/zenity.err"
+_t_rc=$?
+assert_eq "no terminal found (zenity): returns non-zero (1)" "1" "${_t_rc}"
+_t_zenity_log="$(read_log "${_t_none_dir}/zenity.log")"
+assert_contains "no terminal found (zenity): shows zenity --error dialog" \
+    "ARG1=--error" "${_t_zenity_log}"
+assert_contains "no terminal found (zenity): dialog text mentions missing terminal" \
+    "No supported terminal emulator found" "${_t_zenity_log}"
+
+# ---------------------------------------------------------------------------
+# 5. Non-GUI / CLI mode (WINETRICKS_GUI=none): runs inline, never opens terminal
+# ---------------------------------------------------------------------------
+_t_cli_dir="${tmpdir}/case-cli"
+make_mock_bin "${_t_cli_dir}/bin" "xdg-terminal-exec"
+make_mock_bin "${_t_cli_dir}/bin" "xterm"
+
+# 5a. shell verb (no args) runs $SHELL inline
+run_shell_case "${_t_cli_dir}/bin" "none" "__UNSET__" \
+    "${_t_cli_dir}/shell.log" "${_t_cli_dir}/shell.err"
+_t_rc=$?
+assert_eq "CLI mode (shell): exit 0" "0" "${_t_rc}"
+_t_exp_cli_shell="$(printf 'BIN=mock-shell\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=0' \
+    "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}")"
+assert_eq "CLI mode (shell): runs SHELL inline without terminal" \
+    "${_t_exp_cli_shell}" "$(read_log "${_t_cli_dir}/shell.log")"
+
+# 5b. winecmd verb (with args) runs wine cmd.exe directly inline
+run_shell_case "${_t_cli_dir}/bin" "none" "__UNSET__" \
+    "${_t_cli_dir}/winecmd.log" "${_t_cli_dir}/winecmd.err" "${WINE_SPACES}" "cmd.exe"
+_t_rc=$?
+assert_eq "CLI mode (winecmd): exit 0" "0" "${_t_rc}"
+_t_exp_cli_cmd="$(printf 'BIN=wine\nPWD=%s\nWINEDEBUG=-all\nWINE=%s\nWINEPREFIX=%s\nARGC=1\nARG1=cmd.exe' \
+    "${DRIVE_C_SPACES}" "${WINE_SPACES}" "${PREFIX_SPACES}")"
+assert_eq "CLI mode (winecmd): runs command directly inline without terminal" \
+    "${_t_exp_cli_cmd}" "$(read_log "${_t_cli_dir}/winecmd.log")"
+
+printf '\nSummary: %s passed, %s failed\n' "${pass_count}" "${fail_count}"
+if [ "${fail_count}" -ne 0 ]; then
+    exit 1
+fi
+exit 0
