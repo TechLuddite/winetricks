@@ -862,6 +862,8 @@ w_try_cp_dll()
 # any of the files that we're trying to copy, but with different case letters.
 # Note: it converts font file names to lower case to avoid inconsistencies due to paths
 #       being case-insensitive under Wine.
+# Installed copies are mode 0644. Cabinet and zip extraction often leaves fonts
+# read-only (0444), and cp preserves those bits.
 w_try_cp_font_files()
 {
     # $1 - source directory
@@ -899,10 +901,15 @@ cat > "${WINETRICKS_WORKDIR}/cp_font_files.sh" <<_EOF_
 
     # Remove any existing font files that might have the same name, but with different case characters
     # LANG=C to avoid locale issues (https://github.com/Winetricks/winetricks/issues/1892)
-    LANG=C find "${_W_dest_dir}" -maxdepth 1 -type f -iname "\$_W_file_name" -exec rm '{}' ';'
+    # rm -f: a previous install may have left the font mode 0444, and plain rm
+    # prompts for each write-protected file when stdin is a terminal.
+    LANG=C find "${_W_dest_dir}" -maxdepth 1 -type f -iname "\$_W_file_name" -exec rm -f '{}' ';'
 
     # FIXME: w_try() isn't available, need some better error handling:
-    cp -f "\$_W_src_file" "${_W_dest_dir}/\$_W_file_name"
+    # chmod runs only after cp has replaced the file, so the new bytes
+    # and mode 0644 land together.
+    cp -f "\$_W_src_file" "${_W_dest_dir}/\$_W_file_name" &&
+        chmod 0644 "${_W_dest_dir}/\$_W_file_name"
 _EOF_
 
     # Use -exec "sh .." to avoid issues with noexec

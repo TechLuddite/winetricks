@@ -1,0 +1,172 @@
+#!/bin/sh
+# w_try_cp_font_files must install fonts as mode 0644.
+#
+# cabextract keeps the Windows read-only attribute, so the extracted
+# file is mode 0444. cp preserves those bits. A second copy has to
+# replace an existing 0444 destination and still leave mode 0644.
+# See Winetricks issue 2295.
+#
+# Copyright (C) 2027 TechLuddite
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+set -e
+
+script_dir=$(cd -- "$(dirname "${0}")" >/dev/null && pwd)
+repo_root=$(cd -- "${script_dir}/.." >/dev/null && pwd)
+winetricks="${repo_root}/src/winetricks"
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf "${tmpdir}"' EXIT
+
+# Stubs. This test must not invoke wine or wineserver.
+# Called from the extracted w_try_cp_font_files. shellcheck cannot see that.
+# shellcheck disable=SC2329
+w_die()
+{
+    echo "w_die: ${*}" >&2
+    exit 1
+}
+
+# shellcheck disable=SC2329
+w_wineserver()
+{
+    return 0
+}
+
+fn_sh="${tmpdir}/fn.sh"
+awk '
+    /^w_try_cp_font_files\(\)/ { capture = 1 }
+    capture { print }
+    capture && /^}/ { exit }
+' "${winetricks}" > "${fn_sh}"
+
+if ! grep -q '^w_try_cp_font_files()' "${fn_sh}"; then
+    echo "failed to extract w_try_cp_font_files from ${winetricks}" >&2
+    exit 1
+fi
+
+# shellcheck disable=SC1090
+. "${fn_sh}"
+
+WINETRICKS_WORKDIR="${tmpdir}/work"
+W_FONTSDIR_UNIX="${tmpdir}/fonts"
+src_dir="${tmpdir}/src"
+mkdir -p "${WINETRICKS_WORKDIR}" "${W_FONTSDIR_UNIX}" "${src_dir}"
+
+failures=0
+
+note()
+{
+    echo "${*}"
+}
+
+fail()
+{
+    echo "FAIL: ${*}" >&2
+    failures=$((failures + 1))
+}
+
+# First 10 characters are the POSIX mode. GNU ls may append . or +.
+mode_of()
+{
+    # POSIX ls mode string. The path is a file this test created.
+    # shellcheck disable=SC2012
+    ls -ld "${1}" | awk '{ print substr($1, 1, 10) }'
+}
+
+write_font()
+{
+    _name="${1}"
+    _body="${2}"
+    printf '%s\n' "${_body}" > "${src_dir}/${_name}"
+    chmod 0444 "${src_dir}/${_name}"
+}
+
+install_fonts()
+{
+    # stdin is not a terminal, so a write-protected rm cannot block the test.
+    w_try_cp_font_files "${src_dir}" "${W_FONTSDIR_UNIX}" "*.ttf" < /dev/null
+    w_try_cp_font_files "${src_dir}" "${W_FONTSDIR_UNIX}" "*.ttc" < /dev/null
+    w_try_cp_font_files "${src_dir}" "${W_FONTSDIR_UNIX}" "*.otf" < /dev/null
+}
+
+expect_installed()
+{
+    _dest="${1}"
+    _src="${2}"
+    _label="${3}"
+
+    if [ ! -f "${_dest}" ]; then
+        fail "${_label}: missing ${_dest}"
+        return
+    fi
+
+    _mode=$(mode_of "${_dest}")
+    if [ "${_mode}" != "-rw-r--r--" ]; then
+        fail "${_label}: ${_dest} is ${_mode}, expected -rw-r--r-- (0644)"
+    else
+        note "PASS: ${_label}: ${_dest} is 0644"
+    fi
+
+    if ! cmp -s "${_src}" "${_dest}"; then
+        fail "${_label}: ${_dest} contents do not match ${_src}"
+    else
+        note "PASS: ${_label}: ${_dest} contents match"
+    fi
+}
+
+write_font "regular.ttf" "regular-v1"
+write_font "UPPER.TTF" "upper-v1"
+write_font "collection.ttc" "collection-v1"
+write_font "opentype.otf" "opentype-v1"
+
+install_fonts
+
+expect_installed "${W_FONTSDIR_UNIX}/regular.ttf" "${src_dir}/regular.ttf" "fresh"
+expect_installed "${W_FONTSDIR_UNIX}/upper.ttf" "${src_dir}/UPPER.TTF" "fresh"
+expect_installed "${W_FONTSDIR_UNIX}/collection.ttc" "${src_dir}/collection.ttc" "fresh"
+expect_installed "${W_FONTSDIR_UNIX}/opentype.otf" "${src_dir}/opentype.otf" "fresh"
+
+if [ -e "${W_FONTSDIR_UNIX}/UPPER.TTF" ]; then
+    fail "fresh: left UPPER.TTF beside the lower-case copy"
+fi
+
+# Reinstall over destination files that are already mode 0444.
+chmod u+w "${src_dir}/regular.ttf" "${src_dir}/UPPER.TTF" \
+    "${src_dir}/collection.ttc" "${src_dir}/opentype.otf"
+write_font "regular.ttf" "regular-v2"
+write_font "UPPER.TTF" "upper-v2"
+write_font "collection.ttc" "collection-v2"
+write_font "opentype.otf" "opentype-v2"
+
+for _existing in regular.ttf upper.ttf collection.ttc opentype.otf; do
+    if [ -f "${W_FONTSDIR_UNIX}/${_existing}" ]; then
+        chmod 0444 "${W_FONTSDIR_UNIX}/${_existing}"
+    fi
+done
+
+install_status=0
+install_fonts || install_status=$?
+if [ "${install_status}" -ne 0 ]; then
+    fail "recopy: w_try_cp_font_files exited ${install_status}"
+else
+    note "PASS: recopy: w_try_cp_font_files exited 0"
+fi
+
+expect_installed "${W_FONTSDIR_UNIX}/regular.ttf" "${src_dir}/regular.ttf" "recopy"
+expect_installed "${W_FONTSDIR_UNIX}/upper.ttf" "${src_dir}/UPPER.TTF" "recopy"
+expect_installed "${W_FONTSDIR_UNIX}/collection.ttc" "${src_dir}/collection.ttc" "recopy"
+expect_installed "${W_FONTSDIR_UNIX}/opentype.otf" "${src_dir}/opentype.otf" "recopy"
+
+if [ "${failures}" -ne 0 ]; then
+    echo "font permission checks failed (${failures})" >&2
+    exit 1
+fi
+
+echo "font permission checks passed"
+exit 0
