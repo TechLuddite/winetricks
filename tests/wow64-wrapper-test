@@ -1,0 +1,450 @@
+#!/bin/sh
+#
+# Unit and integration tests for winetricks_get_file_arch() and WoW64
+# architecture detection with wrapper scripts (issue #2530).
+#
+# Pure POSIX sh tests using synthetic ELF headers and mock shell wrappers.
+# Does not invoke real wine or open any windows.
+#
+# This software comes with ABSOLUTELY NO WARRANTY.
+#
+# This is free software, placed under the terms of the GNU Lesser
+# Public License version 2.1 (or later), as published by the Free
+# Software Foundation. Please see the file COPYING for details.
+
+if [ -f src/winetricks ]; then
+    TOP="${PWD}"
+elif [ -f ../src/winetricks ]; then
+    TOP="$(cd .. && pwd)"
+else
+    echo "ERROR: Run from the top of the winetricks source tree." >&2
+    exit 1
+fi
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' EXIT
+
+TMPDIR="${tmpdir}"
+export TMPDIR
+
+WINETRICKS_METADATA="${tmpdir}/metadata"
+export WINETRICKS_METADATA
+for _t_cat in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${WINETRICKS_METADATA}/${_t_cat}"
+done
+
+WINETRICKS_LIB=1
+export WINETRICKS_LIB
+_W_wine_not_needed=1
+export _W_wine_not_needed
+# shellcheck disable=SC1091
+. "${TOP}/src/winetricks"
+
+pass_count=0
+fail_count=0
+
+assert_eq()
+{
+    _t_name="$1"
+    _t_expected="$2"
+    _t_actual="$3"
+
+    if [ "${_t_actual}" = "${_t_expected}" ]; then
+        pass_count=$((pass_count + 1))
+        printf 'PASS: %s\n' "${_t_name}"
+    else
+        fail_count=$((fail_count + 1))
+        printf 'FAIL: %s (expected="%s", actual="%s")\n' "${_t_name}" "${_t_expected}" "${_t_actual}" >&2
+    fi
+}
+
+assert_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*)
+            pass_count=$((pass_count + 1))
+            printf 'PASS: %s\n' "${_t_name}"
+            ;;
+        *)
+            fail_count=$((fail_count + 1))
+            printf 'FAIL: %s (expected substring "%s" in "%s")\n' "${_t_name}" "${_t_needle}" "${_t_haystack}" >&2
+            ;;
+    esac
+}
+
+assert_not_contains()
+{
+    _t_name="$1"
+    _t_needle="$2"
+    _t_haystack="$3"
+
+    case "${_t_haystack}" in
+        *"${_t_needle}"*)
+            fail_count=$((fail_count + 1))
+            printf 'FAIL: %s (unexpected substring "%s" in "%s")\n' "${_t_name}" "${_t_needle}" "${_t_haystack}" >&2
+            ;;
+        *)
+            pass_count=$((pass_count + 1))
+            printf 'PASS: %s\n' "${_t_name}"
+            ;;
+    esac
+}
+
+# Create a minimal 64-byte synthetic little-endian ELF header
+make_elf()
+{
+    _t_path="$1"
+    _t_arch="$2"
+
+    mkdir -p "$(dirname "${_t_path}")"
+    case "${_t_arch}" in
+        x86_64)
+            _t_class='\002'
+            _t_mach='\076\000'
+            ;;
+        i386)
+            _t_class='\001'
+            _t_mach='\003\000'
+            ;;
+        i386_06)
+            _t_class='\001'
+            _t_mach='\006\000'
+            ;;
+        aarch64)
+            _t_class='\002'
+            _t_mach='\267\000'
+            ;;
+        aarch32)
+            _t_class='\001'
+            _t_mach='\050\000'
+            ;;
+        *)
+            printf 'ERROR: unknown synthetic arch %s\n' "${_t_arch}" >&2
+            exit 1
+            ;;
+    esac
+
+    # 4B magic + 1B class + 1B data(LE) + 1B ver + 9B pad + 2B type + 2B machine + 44B pad = 64B
+    # shellcheck disable=SC2059
+    printf "\177ELF${_t_class}\001\001\000\000\000\000\000\000\000\000\000\002\000${_t_mach}\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000" > "${_t_path}"
+    chmod +x "${_t_path}"
+}
+
+make_script()
+{
+    _t_path="$1"
+    _t_body="$2"
+
+    mkdir -p "$(dirname "${_t_path}")"
+    printf '%s\n' "${_t_body}" > "${_t_path}"
+    chmod +x "${_t_path}"
+}
+
+# Run winetricks_set_wineprefix in an isolated subshell with wine execution stubbed out.
+# Prints: "<wow64_style>|<WINE64>|<WINE_ARCH>|<warnings_on_single_line>"
+# shellcheck disable=SC2034
+run_wow64_detect()
+{
+    _t_wine="$1"
+    _t_wineserver="$2"
+    _t_wine_bin="$3"
+    _t_wineserver_bin="$4"
+
+    (
+        _t_pfx="${tmpdir}/pfx-$$"
+        mkdir -p "${_t_pfx}/dosdevices/c:/windows/syswow64"
+        mkdir -p "${_t_pfx}/dosdevices/c:/windows/system32"
+        mkdir -p "${_t_pfx}/dosdevices/c:/windows/temp"
+
+        WINE="${_t_wine}"
+        WINESERVER="${_t_wineserver}"
+        WINE_BIN="${_t_wine_bin}"
+        WINESERVER_BIN="${_t_wineserver_bin}"
+        WINE64=""
+        WINE_ARCH=""
+        WINE_MULTI=""
+        WINE_BINDIR=""
+        W_PLATFORM="linux"
+        WINETRICKS_GUI="none"
+        WINETRICKS_ORIGINAL_WINEPREFIX="${_t_pfx}"
+        W_CACHE="${tmpdir}/cache-$$"
+        mkdir -p "${W_CACHE}"
+        LAST_WINEPREFIX=""
+        W_OPT_UNATTENDED=""
+        W_NO_WIN64_WARNINGS=0
+        LANG="C"
+        _t_warns=""
+
+        # Stub out wine-executing helpers so real wine is never invoked
+        # shellcheck disable=SC2317,SC2329
+        winetricks_early_wine() { return 0; }
+        # shellcheck disable=SC2317,SC2329
+        w_expand_env() { printf 'C:\\Mock\n'; }
+        # shellcheck disable=SC2317,SC2329
+        w_pathconv() { printf '%s/dosdevices/c:/Mock\n' "${_t_pfx}"; }
+        # shellcheck disable=SC2317,SC2329
+        w_info() { :; }
+        # shellcheck disable=SC2317,SC2329
+        w_warn()
+        {
+            if [ -n "${_t_warns}" ]; then
+                _t_warns="${_t_warns}; $*"
+            else
+                _t_warns="$*"
+            fi
+        }
+
+        winetricks_set_wineprefix >/dev/null 2>&1
+        # shellcheck disable=SC2154
+        printf '%s|%s|%s|%s\n' "${_W_wow64_style}" "${WINE64}" "${WINE_ARCH}" "${_t_warns}"
+    )
+}
+
+echo "=== Unit tests: direct ELF binaries ==="
+
+elf_dir="${tmpdir}/elf"
+make_elf "${elf_dir}/wine64" x86_64
+make_elf "${elf_dir}/wine32" i386
+make_elf "${elf_dir}/wine32_06" i386_06
+make_elf "${elf_dir}/wine_aarch64" aarch64
+make_elf "${elf_dir}/wine_aarch32" aarch32
+
+assert_eq "direct ELF x86_64" "x86_64" "$(winetricks_get_file_arch "${elf_dir}/wine64")"
+assert_eq "direct ELF i386 (0x03)" "i386" "$(winetricks_get_file_arch "${elf_dir}/wine32")"
+assert_eq "direct ELF i386 (0x06)" "i386" "$(winetricks_get_file_arch "${elf_dir}/wine32_06")"
+assert_eq "direct ELF aarch64" "aarch64" "$(winetricks_get_file_arch "${elf_dir}/wine_aarch64")"
+assert_eq "direct ELF aarch32" "aarch32" "$(winetricks_get_file_arch "${elf_dir}/wine_aarch32")"
+
+echo "=== Unit tests: NixOS-style wrappers ==="
+
+nix_store="${tmpdir}/nix/store/abc123-wine-11.0/bin"
+nix_sw="${tmpdir}/run/current-system/sw/bin"
+mkdir -p "${nix_store}" "${nix_sw}"
+make_elf "${nix_store}/.wine-wrapped" x86_64
+make_elf "${nix_store}/.wineserver-wrapped" x86_64
+
+make_script "${nix_store}/wine" "#! /nix/store/bash-5.2/bin/bash -e
+export PATH='/nix/store/foo/bin'\${PATH:+':'}\$PATH
+exec -a \"\$0\" \"${nix_store}/.wine-wrapped\"  \"\$@\""
+
+make_script "${nix_store}/wineserver" "#! /nix/store/bash-5.2/bin/bash -e
+exec -a \"\$0\" '${nix_store}/.wineserver-wrapped' \"\$@\""
+
+ln -s "${nix_store}/wine" "${nix_sw}/wine"
+ln -s "${nix_store}/wineserver" "${nix_sw}/wineserver"
+
+assert_eq "NixOS makeWrapper wine (direct)" "x86_64" "$(winetricks_get_file_arch "${nix_store}/wine")"
+assert_eq "NixOS makeWrapper wine (symlink)" "x86_64" "$(winetricks_get_file_arch "${nix_sw}/wine")"
+assert_eq "NixOS makeWrapper wineserver (single-quoted, symlink)" "x86_64" "$(winetricks_get_file_arch "${nix_sw}/wineserver")"
+
+# NixOS dot-prefixed hidden binary fallback (e.g., variable in exec)
+nix_dot="${tmpdir}/nix/store/def456-wine-11.0/bin"
+nix_dot_sw="${tmpdir}/run/dot-sw/bin"
+mkdir -p "${nix_dot}" "${nix_dot_sw}"
+make_elf "${nix_dot}/.wine" x86_64
+# shellcheck disable=SC2016
+make_script "${nix_dot}/wine" '#!/bin/sh
+real_bin="$(dirname "$(readlink -f "$0")")/.wine"
+exec "${real_bin}" "$@"'
+ln -s "${nix_dot}/wine" "${nix_dot_sw}/wine"
+
+assert_eq "NixOS dot-prefixed .wine sibling fallback (symlink)" "x86_64" "$(winetricks_get_file_arch "${nix_dot_sw}/wine")"
+
+echo "=== Unit tests: generic wrappers, spaces, relative paths, edge cases ==="
+
+gen_dir="${tmpdir}/generic"
+make_elf "${gen_dir}/wine-real-32" i386
+make_elf "${gen_dir}/wine-real-64" x86_64
+
+make_script "${gen_dir}/wrap-simple" "#!/bin/sh
+exec \"${gen_dir}/wine-real-32\" \"\$@\""
+assert_eq "generic double-quoted exec wrapper" "i386" "$(winetricks_get_file_arch "${gen_dir}/wrap-simple")"
+
+make_script "${gen_dir}/wrap-unquoted" "#!/bin/sh
+exec ${gen_dir}/wine-real-64 \"\$@\""
+assert_eq "generic unquoted exec wrapper" "x86_64" "$(winetricks_get_file_arch "${gen_dir}/wrap-unquoted")"
+
+space_dir="${tmpdir}/path with spaces/my wine"
+make_elf "${space_dir}/wine real" x86_64
+make_script "${space_dir}/wrap-dq" "#!/bin/sh
+exec -a \"\$0\" \"${space_dir}/wine real\" \"\$@\""
+make_script "${space_dir}/wrap-sq" "#!/bin/sh
+exec '${space_dir}/wine real' \"\$@\""
+space_esc="$(printf '%s' "${space_dir}/wine real" | sed 's/ /\\ /g')"
+make_script "${space_dir}/wrap-esc" "#!/bin/sh
+exec ${space_esc} \"\$@\""
+assert_eq "wrapper with spaces (double-quoted)" "x86_64" "$(winetricks_get_file_arch "${space_dir}/wrap-dq")"
+assert_eq "wrapper with spaces (single-quoted)" "x86_64" "$(winetricks_get_file_arch "${space_dir}/wrap-sq")"
+assert_eq "wrapper with spaces (backslash-escaped)" "x86_64" "$(winetricks_get_file_arch "${space_dir}/wrap-esc")"
+
+# Relative paths and dirname "$0" / ${0%/*}
+rel_dir="${tmpdir}/rel/bin"
+make_elf "${tmpdir}/rel/lib/wine-elf" i386
+make_elf "${rel_dir}/wine-sibling" x86_64
+# shellcheck disable=SC2016
+make_script "${rel_dir}/wrap-rel-dot" '#!/bin/sh
+exec ./wine-sibling "$@"'
+# shellcheck disable=SC2016
+make_script "${rel_dir}/wrap-rel-parent" '#!/bin/sh
+exec ../lib/wine-elf "$@"'
+# shellcheck disable=SC2016
+make_script "${rel_dir}/wrap-dirname" '#!/bin/sh
+exec "$(dirname "$0")/wine-sibling" "$@"'
+# shellcheck disable=SC2016
+make_script "${rel_dir}/wrap-param" '#!/bin/sh
+exec "${0%/*}/../lib/wine-elf" "$@"'
+# shellcheck disable=SC2016
+make_script "${rel_dir}/wrap-readlink" '#!/bin/sh
+exec "$(dirname "$(readlink -f "$0")")/wine-sibling" "$@"'
+make_script "${rel_dir}/wrap-chained" "#!/bin/sh
+[ -d / ] && exec \"${rel_dir}/wine-sibling\" \"\$@\""
+
+assert_eq "wrapper with ./relative path" "x86_64" "$(winetricks_get_file_arch "${rel_dir}/wrap-rel-dot")"
+assert_eq "wrapper with ../relative path" "i386" "$(winetricks_get_file_arch "${rel_dir}/wrap-rel-parent")"
+assert_eq "wrapper with \$(dirname \"\$0\") path" "x86_64" "$(winetricks_get_file_arch "${rel_dir}/wrap-dirname")"
+assert_eq "wrapper with \${0%/*} path" "i386" "$(winetricks_get_file_arch "${rel_dir}/wrap-param")"
+assert_eq "wrapper with \$(dirname \$(readlink -f \"\$0\")) path" "x86_64" "$(winetricks_get_file_arch "${rel_dir}/wrap-readlink")"
+assert_eq "wrapper with && chained exec" "x86_64" "$(winetricks_get_file_arch "${rel_dir}/wrap-chained")"
+
+# Comments, fd redirection, env vars, env command, exec flags, multiline continuation
+make_script "${gen_dir}/wrap-complex" "#!/bin/sh
+# exec \"${gen_dir}/wine-real-32\" \"\$@\"
+exec 2>&1
+WINEDEBUG=-all exec -c -l -a \"wine\" -- \\
+    env -u LD_PRELOAD FOO=bar \"${gen_dir}/wine-real-64\" \"\$@\""
+assert_eq "complex wrapper (comment, redir, flags, continuation, env)" "x86_64" "$(winetricks_get_file_arch "${gen_dir}/wrap-complex")"
+
+# Nested wrappers (wrapper1 -> wrapper2 -> ELF)
+make_script "${gen_dir}/wrap-inner" "#!/bin/sh
+exec \"${gen_dir}/wine-real-32\" \"\$@\""
+make_script "${gen_dir}/wrap-outer" "#!/bin/sh
+exec -a \"\$0\" \"${gen_dir}/wrap-inner\" \"\$@\""
+assert_eq "nested wrapper chain (2 levels)" "i386" "$(winetricks_get_file_arch "${gen_dir}/wrap-outer")"
+
+echo "=== Unit tests: unresolvable wrappers & non-ELF safety ==="
+
+unres_dir="${tmpdir}/unresolvable"
+make_script "${unres_dir}/no-exec" '#!/bin/sh
+echo "not wine"'
+# shellcheck disable=SC2016
+make_script "${unres_dir}/var-exec" '#!/bin/sh
+exec "${UNKNOWN_WINE}" "$@"'
+# shellcheck disable=SC2016
+make_script "${unres_dir}/missing-target" '#!/bin/sh
+exec "/nonexistent/path/to/wine" "$@"'
+make_script "${unres_dir}/cycle-a" "#!/bin/sh
+exec \"${unres_dir}/cycle-b\" \"\$@\""
+make_script "${unres_dir}/cycle-b" "#!/bin/sh
+exec \"${unres_dir}/cycle-a\" \"\$@\""
+make_script "${unres_dir}/self-exec" "#!/bin/sh
+exec \"${unres_dir}/self-exec\" \"\$@\""
+# Script whose byte at offset 0x12 is 0x3e ('>') — must NOT false-positive as x86_64!
+# "#!/bin/sh\n# 123456>" -> offset 0..17 is 18 bytes, byte 18 (0x12) is '>' (0x3e)
+make_script "${unres_dir}/false-pos-3e" '#!/bin/sh
+# 123456> echo nope'
+# Script whose byte at offset 0x12 is 0x28 ('(') — must NOT false-positive as aarch32!
+make_script "${unres_dir}/false-pos-28" '#!/bin/sh
+# 123456( echo nope'
+
+assert_eq "unresolvable wrapper (no exec)" "" "$(winetricks_get_file_arch "${unres_dir}/no-exec")"
+assert_eq "unresolvable wrapper (variable exec)" "" "$(winetricks_get_file_arch "${unres_dir}/var-exec")"
+assert_eq "unresolvable wrapper (missing target)" "" "$(winetricks_get_file_arch "${unres_dir}/missing-target")"
+assert_eq "unresolvable wrapper (2-node cycle)" "" "$(winetricks_get_file_arch "${unres_dir}/cycle-a")"
+assert_eq "unresolvable wrapper (self cycle)" "" "$(winetricks_get_file_arch "${unres_dir}/self-exec")"
+assert_eq "non-ELF script with 0x3e at offset 0x12" "" "$(winetricks_get_file_arch "${unres_dir}/false-pos-3e")"
+assert_eq "non-ELF script with 0x28 at offset 0x12" "" "$(winetricks_get_file_arch "${unres_dir}/false-pos-28")"
+assert_eq "missing file returns empty" "" "$(winetricks_get_file_arch "${unres_dir}/does-not-exist")"
+
+echo "=== Integration tests: winetricks_set_wineprefix WoW64 detection ==="
+
+# 1. Direct ELF classic WoW64 (32-bit wine + 64-bit wineserver)
+classic_dir="${tmpdir}/classic-elf"
+make_elf "${classic_dir}/wine" i386
+make_elf "${classic_dir}/wine64" x86_64
+make_elf "${classic_dir}/wineserver" x86_64
+res="$(run_wow64_detect "${classic_dir}/wine" "${classic_dir}/wineserver" "" "")"
+assert_eq "direct ELF classic WoW64 style" "classic" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_not_contains "direct ELF classic WoW64 no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 2. Direct ELF new WoW64 (64-bit wine + 64-bit wineserver, no wine64)
+newwow_dir="${tmpdir}/newwow-elf"
+make_elf "${newwow_dir}/wine" x86_64
+make_elf "${newwow_dir}/wineserver" x86_64
+res="$(run_wow64_detect "${newwow_dir}/wine" "${newwow_dir}/wineserver" "" "")"
+assert_eq "direct ELF new WoW64 style" "new" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_eq "direct ELF new WoW64 WINE64" "${newwow_dir}/wine" "$(printf '%s' "${res}" | cut -d'|' -f2)"
+assert_not_contains "direct ELF new WoW64 no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 3. NixOS wrapped new WoW64 with WINE_BIN unset
+res="$(run_wow64_detect "${nix_sw}/wine" "${nix_sw}/wineserver" "" "")"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN unset) style" "new" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN unset) WINE64" "${nix_sw}/wine" "$(printf '%s' "${res}" | cut -d'|' -f2)"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN unset) WINE_ARCH" "${nix_sw}/wine" "$(printf '%s' "${res}" | cut -d'|' -f3)"
+assert_not_contains "NixOS wrapped new WoW64 (WINE_BIN unset) no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+assert_not_contains "NixOS wrapped new WoW64 (WINE_BIN unset) no WoW64 unknown warning" "WoW64 type could not be detected" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 3b. NixOS wrapped new WoW64 via bare PATH lookup (WINE="wine", WINE_BIN unset)
+res="$(PATH="${nix_sw}:${PATH}" run_wow64_detect "wine" "wineserver" "" "")"
+assert_eq "NixOS wrapped new WoW64 (PATH lookup, WINE_BIN unset) style" "new" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_eq "NixOS wrapped new WoW64 (PATH lookup, WINE_BIN unset) WINE64" "wine" "$(printf '%s' "${res}" | cut -d'|' -f2)"
+assert_not_contains "NixOS wrapped new WoW64 (PATH lookup) no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 4. NixOS wrapped new WoW64 with WINE_BIN set to wrapper (exact issue #2530)
+res="$(run_wow64_detect "${nix_sw}/wine" "${nix_sw}/wineserver" "${nix_sw}/wine" "${nix_sw}/wineserver")"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN=wrapper) style" "new" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN=wrapper) WINE64" "${nix_sw}/wine" "$(printf '%s' "${res}" | cut -d'|' -f2)"
+assert_not_contains "NixOS wrapped new WoW64 (WINE_BIN=wrapper) no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 5. NixOS wrapped new WoW64 with WINE_BIN set directly to real ELF
+res="$(run_wow64_detect "${nix_sw}/wine" "${nix_sw}/wineserver" "${nix_store}/.wine-wrapped" "${nix_store}/.wineserver-wrapped")"
+assert_eq "NixOS wrapped new WoW64 (WINE_BIN=ELF) style" "new" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_not_contains "NixOS wrapped new WoW64 (WINE_BIN=ELF) no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 6. Generic shell wrapped classic WoW64 (32-bit wine + 64-bit wineserver)
+gwrap_dir="${tmpdir}/generic-classic"
+make_elf "${gwrap_dir}/real-wine" i386
+make_elf "${gwrap_dir}/real-wineserver" x86_64
+make_script "${gwrap_dir}/wine" "#!/bin/sh
+exec \"${gwrap_dir}/real-wine\" \"\$@\""
+make_script "${gwrap_dir}/wine64" "#!/bin/sh
+exec \"${gwrap_dir}/real-wineserver\" \"\$@\""
+make_script "${gwrap_dir}/wineserver" "#!/bin/sh
+exec \"${gwrap_dir}/real-wineserver\" \"\$@\""
+res="$(run_wow64_detect "${gwrap_dir}/wine" "${gwrap_dir}/wineserver" "" "")"
+assert_eq "generic wrapped classic WoW64 style" "classic" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_not_contains "generic wrapped classic WoW64 no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 7. Unresolvable wrappers -> graceful fallback to unknown + warnings
+res="$(run_wow64_detect "${unres_dir}/no-exec" "${unres_dir}/var-exec" "" "")"
+assert_eq "unresolvable wrappers fallback style" "unknown" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_contains "unresolvable wrappers warns unknown file arch" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+assert_contains "unresolvable wrappers warns WoW64 not detected" "WoW64 type could not be detected" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+# 8. Debian-style WINE_BINDIR fallback via wineboot symlink still works
+deb_bin="${tmpdir}/debian/usr/bin"
+deb_lib="${tmpdir}/debian/usr/lib/wine"
+mkdir -p "${deb_bin}" "${deb_lib}"
+make_elf "${deb_lib}/wine" i386
+make_elf "${deb_lib}/wine64" x86_64
+make_elf "${deb_lib}/wineserver64" x86_64
+make_script "${deb_lib}/wineapploader" '#!/bin/sh
+exit 0'
+ln -s "${deb_lib}/wineapploader" "${deb_bin}/wineboot"
+# shellcheck disable=SC2016
+make_script "${deb_bin}/wine" '#!/bin/sh
+exec "${wine}" "$@"'
+# shellcheck disable=SC2016
+make_script "${deb_bin}/wineserver" '#!/bin/sh
+exec "${wineserver}" "$@"'
+res="$(run_wow64_detect "${deb_bin}/wine" "${deb_bin}/wineserver" "" "")"
+assert_eq "Debian-style WINE_BINDIR fallback style" "classic" "$(printf '%s' "${res}" | cut -d'|' -f1)"
+assert_not_contains "Debian-style WINE_BINDIR fallback no unknown-arch warning" "Unknown file arch" "$(printf '%s' "${res}" | cut -d'|' -f4)"
+
+printf '\nSummary: %d passed, %d failed\n' "${pass_count}" "${fail_count}"
+if [ "${fail_count}" -ne 0 ]; then
+    exit 1
+fi

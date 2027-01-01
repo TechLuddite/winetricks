@@ -1163,32 +1163,402 @@ w_expand_env()
     winetricks_early_wine_arch cmd.exe /c "chcp 65001 > nul & echo %$1%"
 }
 
+# Resolve symlinks to a canonical path portably
+winetricks_realpath()
+{
+    _W_rp_target="$1"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        perl -MCwd=abs_path -e 'print abs_path(shift)' -- "${_W_rp_target}" 2>/dev/null || printf '%s\n' "${_W_rp_target}"
+    else
+        readlink -f -- "${_W_rp_target}" 2>/dev/null || printf '%s\n' "${_W_rp_target}"
+    fi
+}
+
+# Determine what architecture a binary file is built for (Mach-O or ELF only).
+winetricks_get_binary_arch()
+{
+    _W_bin_file="$1"
+    _W_bin_arch=""
+
+    if [ -z "${_W_bin_file}" ] || [ ! -f "${_W_bin_file}" ] || [ ! -r "${_W_bin_file}" ]; then
+        return
+    fi
+
+    # macOS uses Mach-O binaries, not ELF
+    if [ "$(uname -s)" = "Darwin" ]; then
+        _W_lipo_output="$(lipo -archs "${_W_bin_file}" 2>/dev/null)"
+        case "${_W_lipo_output}" in
+            "arm64")  _W_bin_arch="arm64" ;;
+            "i386")   _W_bin_arch="i386" ;;
+            "x86_64") _W_bin_arch="x86_64" ;;
+            *)        _W_bin_arch="" ;;
+        esac
+    else
+        # Verify ELF magic (\x7fELF) before reading e_machine at offset 0x12
+        _W_elf_magic="$(od -An -t x1 -N 4 "${_W_bin_file}" 2>/dev/null | tr -d "[:space:]")"
+        if [ "${_W_elf_magic}" = "7f454c46" ]; then
+            _W_ob_output="$(od -An -t x1 -j 0x12 -N 1 "${_W_bin_file}" 2>/dev/null | tr -d "[:space:]")"
+            case "${_W_ob_output}" in
+                "3e")      _W_bin_arch="x86_64" ;;
+                "03"|"06") _W_bin_arch="i386" ;;
+                "b7")      _W_bin_arch="aarch64" ;;
+                "28")      _W_bin_arch="aarch32" ;;
+                *)         _W_bin_arch="" ;;
+            esac
+        fi
+    fi
+
+    printf '%s\n' "${_W_bin_arch}"
+}
+
+# Extract candidate target executable paths from a #! wrapper script.
+# Handles exec invocations (including NixOS makeWrapper's `exec -a "$0" ...`)
+# and falls back to dot-prefixed hidden sibling binaries (e.g. `.wine-wrapped`, `.wine`).
+winetricks_resolve_wrapper_targets()
+{
+    _W_wrap_orig="$1"
+    _W_wrap_real="$2"
+    _W_orig_dir="$(dirname -- "${_W_wrap_orig}")"
+    _W_orig_base="$(basename -- "${_W_wrap_orig}")"
+    _W_real_dir="$(dirname -- "${_W_wrap_real}")"
+    _W_real_base="$(basename -- "${_W_wrap_real}")"
+
+    awk '
+    BEGIN {
+        cont = 0
+        nres = 0
+        ntok = 0
+    }
+    function flush_cmd(    k, tok, after_exec) {
+        if (ntok == 0) {
+            return
+        }
+        k = 1
+        while (k <= ntok && toks[k] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+            k++
+        }
+        if (k > ntok || toks[k] != "exec" || quoted[k]) {
+            ntok = 0
+            return
+        }
+        k++
+        after_exec = 1
+        while (k <= ntok) {
+            tok = toks[k]
+            if (tok ~ /^[0-9]*[<>]/) {
+                if (tok ~ /^[0-9]*[<>][<>]?&?$/) {
+                    k += 2
+                } else {
+                    k++
+                }
+                continue
+            }
+            if (after_exec) {
+                if (tok == "--") {
+                    after_exec = 0
+                    k++
+                    continue
+                }
+                if (tok == "-a" || tok ~ /^-[cl]*a$/) {
+                    k += 2
+                    continue
+                }
+                if (tok ~ /^-[cl]*a.+/ || tok ~ /^-[cl]+$/) {
+                    k++
+                    continue
+                }
+                after_exec = 0
+            }
+            break
+        }
+        if (k <= ntok && (toks[k] == "env" || toks[k] == "/usr/bin/env" || toks[k] == "/bin/env")) {
+            k++
+            while (k <= ntok) {
+                tok = toks[k]
+                if (tok == "--") {
+                    k++
+                    break
+                }
+                if (tok == "-u" || tok == "-C" || tok == "-S") {
+                    k += 2
+                    continue
+                }
+                if (tok ~ /^-[i0v]+$/ || tok ~ /^-[uCS].+/ || tok ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+                    k++
+                    continue
+                }
+                break
+            }
+        }
+        if (k <= ntok) {
+            tok = toks[k]
+            if (tok != "" && tok !~ /^[0-9]*[<>]/) {
+                nres++
+                res[nres] = tok
+            }
+        }
+        ntok = 0
+    }
+    function parse_line(s,    len, i, c, nc, tok, in_tok, tq, sq, dq, sub_d) {
+        len = length(s)
+        tok = ""
+        in_tok = 0
+        tq = 0
+        sq = 0
+        dq = 0
+        sub_d = 0
+        ntok = 0
+        for (i = 1; i <= len; i++) {
+            c = substr(s, i, 1)
+            if (sq) {
+                if (c == "\047") {
+                    sq = 0
+                } else {
+                    tok = tok c
+                }
+                continue
+            }
+            if (dq) {
+                if (sub_d > 0) {
+                    if (c == "(") {
+                        sub_d++
+                    } else if (c == ")") {
+                        sub_d--
+                    }
+                    tok = tok c
+                    continue
+                }
+                if (c == "\\") {
+                    if (i < len) {
+                        nc = substr(s, i + 1, 1)
+                        if (nc == "\"" || nc == "\\" || nc == "$" || nc == "`") {
+                            tok = tok nc
+                            i++
+                            continue
+                        }
+                    }
+                    tok = tok c
+                    continue
+                }
+                if (c == "$" && i < len && substr(s, i + 1, 1) == "(") {
+                    sub_d = 1
+                    tok = tok "$("
+                    i++
+                    continue
+                }
+                if (c == "\"") {
+                    dq = 0
+                } else {
+                    tok = tok c
+                }
+                continue
+            }
+            if (sub_d > 0) {
+                if (c == "(") {
+                    sub_d++
+                } else if (c == ")") {
+                    sub_d--
+                }
+                tok = tok c
+                continue
+            }
+            if (c == "\\") {
+                if (i < len) {
+                    i++
+                    tok = tok substr(s, i, 1)
+                    in_tok = 1
+                }
+                continue
+            }
+            if (c == "\047") {
+                sq = 1
+                in_tok = 1
+                tq = 1
+                continue
+            }
+            if (c == "\"") {
+                dq = 1
+                in_tok = 1
+                tq = 1
+                continue
+            }
+            if (c == "$" && i < len && substr(s, i + 1, 1) == "(") {
+                sub_d = 1
+                tok = tok "$("
+                in_tok = 1
+                i++
+                continue
+            }
+            if (c == "#" && !in_tok) {
+                break
+            }
+            if (c == " " || c == "\t") {
+                if (in_tok) {
+                    ntok++
+                    toks[ntok] = tok
+                    quoted[ntok] = tq
+                    tok = ""
+                    in_tok = 0
+                    tq = 0
+                }
+                continue
+            }
+            if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}") {
+                if (in_tok) {
+                    ntok++
+                    toks[ntok] = tok
+                    quoted[ntok] = tq
+                    tok = ""
+                    in_tok = 0
+                    tq = 0
+                }
+                flush_cmd()
+                if ((c == "|" || c == "&") && i < len && substr(s, i + 1, 1) == c) {
+                    i++
+                }
+                continue
+            }
+            tok = tok c
+            in_tok = 1
+        }
+        if (in_tok) {
+            ntok++
+            toks[ntok] = tok
+            quoted[ntok] = tq
+        }
+        flush_cmd()
+    }
+    {
+        sub(/\r$/, "")
+        if (!cont && $0 ~ /^[ \t]*#/) {
+            next
+        }
+        if (cont) {
+            line = line " " $0
+        } else {
+            line = $0
+        }
+        if (line ~ /\\$/) {
+            sub(/\\$/, "", line)
+            cont = 1
+            next
+        }
+        cont = 0
+        parse_line(line)
+    }
+    END {
+        if (cont) {
+            parse_line(line)
+        }
+        for (idx = nres; idx >= 1; idx--) {
+            t = res[idx]
+            sub(/^\$\(dirname[ \t]+(--[ \t]+)?"?\$\(readlink[ \t]+-f[ \t]+(--[ \t]+)?"?\$0"?\)"?\)\//, "./", t)
+            sub(/^\$\(dirname[ \t]+(--[ \t]+)?"?\$0"?\)\//, "./", t)
+            sub(/^`dirname[ \t]+(--[ \t]+)?"?\$0"?`\//, "./", t)
+            sub(/^\$\{0%\/\*\}\//, "./", t)
+            if (t == "" || t ~ /[$`]/) {
+                continue
+            }
+            print t
+        }
+    }
+    ' "${_W_wrap_real}" 2>/dev/null | while IFS= read -r _W_tok; do
+        case "${_W_tok}" in
+            /*)
+                printf '%s\n' "${_W_tok}"
+                ;;
+            */*)
+                printf '%s/%s\n' "${_W_real_dir}" "${_W_tok}"
+                if [ "${_W_orig_dir}" != "${_W_real_dir}" ]; then
+                    printf '%s/%s\n' "${_W_orig_dir}" "${_W_tok}"
+                fi
+                ;;
+            -*)
+                ;;
+            *)
+                if [ -f "${_W_real_dir}/${_W_tok}" ]; then
+                    printf '%s/%s\n' "${_W_real_dir}" "${_W_tok}"
+                fi
+                _W_cmd_path="$(command -v "${_W_tok}" 2>/dev/null)"
+                case "${_W_cmd_path}" in
+                    /*) printf '%s\n' "${_W_cmd_path}" ;;
+                esac
+                ;;
+        esac
+    done
+
+    for _W_sib in \
+        "${_W_real_dir}/.${_W_real_base}-wrapped" \
+        "${_W_real_dir}/.${_W_real_base}" \
+        "${_W_real_dir}/.${_W_orig_base}-wrapped" \
+        "${_W_real_dir}/.${_W_orig_base}" \
+        "${_W_orig_dir}/.${_W_orig_base}-wrapped" \
+        "${_W_orig_dir}/.${_W_orig_base}"; do
+        if [ -f "${_W_sib}" ]; then
+            printf '%s\n' "${_W_sib}"
+        fi
+    done
+}
+
 # Determine what architecture a binary file is built for, silently continue in case of failure.
+# Resolves #! wrapper scripts (such as NixOS makeWrapper or shell wrappers) to the underlying binary.
 winetricks_get_file_arch()
 {
     _W_file="$1"
-    # macOS uses Mach-O binaries, not ELF
-    if [ "$(uname -s)" = "Darwin" ]; then
-        _W_lipo_output="$(lipo -archs "${_W_file}")"
-        case "${_W_lipo_output}" in
-            "arm64")  _W_file_arch="arm64" ;;
-            "i386")   _W_file_arch="i386" ;;
-            "x86_64") _W_file_arch="x86_64" ;;
-            *)        _W_file_arch="" ;;
-        esac
-    else
-        # Assume ELF binaries for everything else
-        _W_ob_output="$(od -An -t x1 -j 0x12 -N 1 "${_W_file}" | tr -d "[:space:]")"
-        case "${_W_ob_output}" in
-            "3e")      _W_file_arch="x86_64" ;;
-            "03"|"06") _W_file_arch="i386" ;;
-            "b7")      _W_file_arch="aarch64" ;;
-            "28")      _W_file_arch="aarch32" ;;
-            *)         _W_file_arch="" ;;
-        esac
+
+    _W_file_arch="$(winetricks_get_binary_arch "${_W_file}")"
+    if [ -n "${_W_file_arch}" ]; then
+        printf '%s\n' "${_W_file_arch}"
+        return
     fi
 
-    echo "${_W_file_arch}"
+    _W_nl="$(printf '\n_')"
+    _W_nl="${_W_nl%_}"
+    _W_queue="${_W_file}"
+    _W_visited=""
+    _W_steps=0
+
+    while [ -n "${_W_queue}" ] && [ "${_W_steps}" -lt 16 ]; do
+        _W_curr="${_W_queue%%"${_W_nl}"*}"
+        case "${_W_queue}" in
+            *"${_W_nl}"*) _W_queue="${_W_queue#*"${_W_nl}"}" ;;
+            *)            _W_queue="" ;;
+        esac
+
+        if [ -z "${_W_curr}" ] || [ ! -f "${_W_curr}" ] || [ ! -r "${_W_curr}" ]; then
+            continue
+        fi
+
+        _W_real="$(winetricks_realpath "${_W_curr}")"
+        case "${_W_nl}${_W_visited}${_W_nl}" in
+            *"${_W_nl}${_W_real}${_W_nl}"*) continue ;;
+        esac
+        _W_visited="${_W_visited}${_W_nl}${_W_real}"
+        _W_steps=$((_W_steps + 1))
+
+        if [ "${_W_steps}" -gt 1 ]; then
+            _W_file_arch="$(winetricks_get_binary_arch "${_W_curr}")"
+            if [ -n "${_W_file_arch}" ]; then
+                printf '%s\n' "${_W_file_arch}"
+                return
+            fi
+        fi
+
+        # Only attempt wrapper resolution on files with a #! shebang (0x23 0x21)
+        _W_shebang="$(od -An -t x1 -N 2 "${_W_curr}" 2>/dev/null | tr -d "[:space:]")"
+        if [ "${_W_shebang}" = "2321" ]; then
+            _W_targets="$(winetricks_resolve_wrapper_targets "${_W_curr}" "${_W_real}")"
+            if [ -n "${_W_targets}" ]; then
+                if [ -n "${_W_queue}" ]; then
+                    _W_queue="${_W_targets}${_W_nl}${_W_queue}"
+                else
+                    _W_queue="${_W_targets}"
+                fi
+            fi
+        fi
+    done
+
+    printf '%s\n' "${_W_file_arch}"
 }
 
 # Get the latest tagged release from github.com API
