@@ -6729,7 +6729,7 @@ load_dbghelp()
 #----------------------------------------------------------------
 
 w_metadata devenum dlls \
-    title="MS devenum.dll from DirectX user redistributable" \
+    title="MS devenum.dll" \
     publisher="Microsoft" \
     year="2010" \
     media="download" \
@@ -6741,10 +6741,21 @@ load_devenum()
 {
     helper_directx_dl
 
+    if [ "${W_ARCH}" = "win64" ]; then
+        w_download_to winxp64sp2 https://catalog.s.download.windowsupdate.com/msdownload/update/v3-19990518/cabpool/windowsserver2003.windowsxp-kb914961-sp2-x64-enu_7f8e909c52d23ac8b5dbfd73f1f12d3ee0fe794c.exe 62c6f31edc47f5a00651a83b6fa6edc7b4245dcf693d9233b6d0a79e52a5a57a WindowsServer2003.WindowsXP-KB914961-SP2-x64-ENU.exe
+        w_try_cabextract -d "${W_TMP}" -L -F 'amd64/devenum.dl_' "${W_CACHE}/winxp64sp2/WindowsServer2003.WindowsXP-KB914961-SP2-x64-ENU.exe"
+        w_try_cabextract -d "${W_SYSTEM64_DLLS}" -L "${W_TMP}/amd64/devenum.dl_"
+        echo "warning: devenum.dll versions differ (32-bit: 6.5.1.902, 64-bit: 6.5.3790.3959)" >&2
+    fi
+
     w_try_cabextract -d "${W_TMP}" -L -F 'dxnt.cab' "${W_CACHE}/directx9/${DIRECTX_NAME}"
     w_try_cabextract -d "${W_SYSTEM32_DLLS}" -L -F 'devenum.dll' "${W_TMP}/dxnt.cab"
     w_override_dlls native devenum
     w_try_regsvr32 devenum.dll
+
+    if [ "${W_ARCH}" = "win64" ]; then
+        w_try_regsvr64 devenum.dll
+    fi
 }
 
 #----------------------------------------------------------------
