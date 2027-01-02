@@ -1,0 +1,324 @@
+#!/bin/sh
+# GUI startup must honor a caller-supplied WINEPREFIX (issue 1570).
+#
+# Unset and empty WINEPREFIX open the prefix chooser. A non-empty value,
+# including an explicit ${HOME}/.wine and a path that does not exist yet,
+# opens that prefix's action menu. Cancel on the action menu returns to the
+# chooser, and cancel on the chooser exits. Command-line verbs stay on the
+# command-line path.
+#
+# Dialogs and Wine are stubs. This script never opens a real window.
+
+set -e
+
+if [ -z "${WINETRICKS_GUI_PREFIX_SHELL:-}" ]; then
+    for wt_shell in sh dash bash; do
+        command -v "${wt_shell}" >/dev/null 2>/dev/null
+        WINETRICKS_GUI_PREFIX_SHELL=${wt_shell} "${wt_shell}" "$0"
+    done
+    exit 0
+fi
+
+wt_shell=${WINETRICKS_GUI_PREFIX_SHELL}
+test_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+wt=${test_dir}/../src/winetricks
+work=$(mktemp -d "${TMPDIR:-/tmp}/wt-gui-prefix.XXXXXXXX")
+trap 'rm -rf "${work}"' EXIT
+trap 'exit 1' HUP INT TERM
+
+mkdir -p "${work}/bin"
+menu_log=${work}/menus
+dialog_log=${work}/dialogs
+wine_log=${work}/wine.log
+stdout=${work}/stdout
+stderr=${work}/stderr
+
+cat > "${work}/bin/zenity" << 'STUB'
+#!/bin/sh
+printf '%s %s\n' "$(basename "$0")" "$*" >> "${DIALOG_LOG:?}"
+case " $* " in
+    *" --version "*|*" --version")
+        printf '%s\n' "stub 3.0"
+        exit 0
+        ;;
+esac
+case " $* " in
+    *" --list "*|*" --radiolist "*|*" --checklist "*)
+        printf '%s %s\n' "$(basename "$0")" "$*" >> "${MENU_LOG:?}"
+        exit 0
+        ;;
+esac
+exit 0
+STUB
+cp "${work}/bin/zenity" "${work}/bin/kdialog"
+cat > "${work}/bin/wine" << 'STUB'
+#!/bin/sh
+printf 'WINE %s PREFIX=%s\n' "$*" "${WINEPREFIX-}" >> "${WINE_LOG:?}"
+case "$1" in
+    --version)
+        printf '%s\n' "wine-9.0"
+        ;;
+    wineboot)
+        if [ -n "${WINEPREFIX:-}" ]; then
+            mkdir -p "${WINEPREFIX}/dosdevices/c:/windows"
+        fi
+        ;;
+    cmd|cmd.exe)
+        var=$(printf '%s\n' "$*" | sed -n 's/.*%\([^%]*\)%.*/\1/p')
+        case "${var}" in
+            ProgramFiles|ProgramW6432)
+                printf '%s\n' 'C:\Program Files'
+                ;;
+            CommonProgramFiles*|CommonProgramW6432)
+                printf '%s\n' 'C:\Program Files\Common Files'
+                ;;
+            AppData)
+                printf '%s\n' 'C:\users\user\AppData\Roaming'
+                ;;
+            "")
+                printf '%s\n' init
+                ;;
+            *)
+                printf '%s\n' "C:\\${var}"
+                ;;
+        esac
+        ;;
+esac
+exit 0
+STUB
+cat > "${work}/bin/wineserver" << 'STUB'
+#!/bin/sh
+exit 0
+STUB
+chmod +x "${work}/bin/zenity" "${work}/bin/kdialog" "${work}/bin/wine" "${work}/bin/wineserver"
+
+export PATH="${work}/bin:${PATH}"
+export WINE="${work}/bin/wine"
+export WINESERVER="${work}/bin/wineserver"
+export LANG=C LC_ALL=C
+export DISPLAY=:99
+export WINETRICKS_LATEST_VERSION_CHECK=disabled
+export DIALOG_LOG="${dialog_log}"
+export MENU_LOG="${menu_log}"
+export WINE_LOG="${wine_log}"
+unset WAYLAND_DISPLAY XDG_CURRENT_DESKTOP WINEARCH WINEPREFIX WINE_PREFIXES LANGUAGE
+
+fail() {
+    printf 'FAIL %s (%s): %s\n' "${name}" "${wt_shell}" "$*" >&2
+    printf 'status=%s\n' "${status}" >&2
+    printf '%s\n' "--- menus ---" >&2
+    cat "${menu_log}" >&2
+    printf '%s\n' "--- stdout ---" >&2
+    cat "${stdout}" >&2
+    printf '%s\n' "--- stderr ---" >&2
+    cat "${stderr}" >&2
+    printf '%s\n' "--- wine ---" >&2
+    cat "${wine_log}" >&2
+    exit 1
+}
+
+menu_line() {
+    sed -n "$1p" "${menu_log}"
+}
+
+run_case() {
+    name=$1
+    kind=$2
+    expect=$3
+    gui=$4
+    shift 4
+
+    case_dir=${work}/cases/${name}
+    case_home=${case_dir}/home
+    case_data=${case_dir}/xdg/data
+    case_config=${case_dir}/xdg/config
+    case_cache=${case_dir}/xdg/cache
+    case_tmp=${case_dir}/tmp
+    rm -rf "${case_dir}"
+    mkdir -p "${case_home}" "${case_data}" "${case_config}" "${case_cache}" "${case_tmp}"
+
+    case "${kind}" in
+        unset|empty|cli-unset)
+            want_prefix=${case_home}/.wine
+            ;;
+        custom|cli-custom)
+            want_prefix=${case_dir}/custom
+            mkdir -p "${want_prefix}/dosdevices/c:/windows"
+            ;;
+        missing)
+            want_prefix=${case_dir}/missing
+            ;;
+        explicit-default)
+            want_prefix=${case_home}/.wine
+            ;;
+        prefix-arg)
+            want_prefix=${case_data}/wineprefixes/sampleprefix
+            ;;
+        version-unset|version-custom|version-empty)
+            want_prefix=${case_dir}/custom
+            ;;
+        *)
+            printf 'unknown kind %s\n' "${kind}" >&2
+            exit 1
+            ;;
+    esac
+
+    : > "${menu_log}"
+    : > "${dialog_log}"
+    : > "${wine_log}"
+    : > "${stdout}"
+    : > "${stderr}"
+
+    export HOME="${case_home}"
+    export XDG_DATA_HOME="${case_data}"
+    export XDG_CONFIG_HOME="${case_config}"
+    export XDG_CACHE_HOME="${case_cache}"
+    export TMPDIR="${case_tmp}"
+
+    set +e
+    case "${kind}" in
+        unset|cli-unset|prefix-arg|version-unset)
+            unset WINEPREFIX
+            timeout 20 "${wt_shell}" "${wt}" "$@" > "${stdout}" 2> "${stderr}"
+            ;;
+        empty|version-empty)
+            WINEPREFIX='' timeout 20 "${wt_shell}" "${wt}" "$@" > "${stdout}" 2> "${stderr}"
+            ;;
+        *)
+            WINEPREFIX="${want_prefix}" timeout 20 "${wt_shell}" "${wt}" "$@" > "${stdout}" 2> "${stderr}"
+            ;;
+    esac
+    status=$?
+    set -e
+
+    if [ "${status}" -eq 124 ]; then
+        fail "timed out, menu loop"
+    fi
+    if [ "${status}" -ne 0 ]; then
+        fail "exit ${status}"
+    fi
+
+    count=$(wc -l < "${menu_log}" | tr -d ' ')
+    first=$(menu_line 1)
+    second=$(menu_line 2)
+
+    case "${expect}" in
+        chooser)
+            if [ "${count}" -ne 1 ]; then
+                fail "chooser menu count ${count}"
+            fi
+            case "${first}" in
+                "${gui} "*) ;;
+                *) fail "chooser used unexpected dialog" ;;
+            esac
+            case "${first}" in
+                *"Select the default wineprefix"*) ;;
+                *) fail "chooser missing default wineprefix entry" ;;
+            esac
+            case "${first}" in
+                *"Create new wineprefix"*) ;;
+                *) fail "chooser missing create entry" ;;
+            esac
+            case "${first}" in
+                *"What would you like to do to this wineprefix?"*)
+                    fail "chooser showed the action menu"
+                    ;;
+            esac
+            ;;
+        action)
+            if [ "${count}" -ne 2 ]; then
+                fail "action menu count ${count}, cancel did not return to the chooser and exit"
+            fi
+            case "${first}" in
+                "${gui} "*) ;;
+                *) fail "action menu used unexpected dialog" ;;
+            esac
+            case "${first}" in
+                *"What would you like to do to this wineprefix?"*) ;;
+                *) fail "first menu was not the action menu" ;;
+            esac
+            case "${first}" in
+                *"current prefix is \"${want_prefix}\""*) ;;
+                *) fail "action menu title missing ${want_prefix}" ;;
+            esac
+            case "${first}" in
+                *"Select the default wineprefix"*)
+                    fail "action menu was the prefix chooser"
+                    ;;
+            esac
+            case "${second}" in
+                *"Select the default wineprefix"*) ;;
+                *) fail "cancel did not return to the prefix chooser" ;;
+            esac
+            ;;
+        cli)
+            if [ "${count}" -ne 0 ]; then
+                fail "command line opened a menu"
+            fi
+            case "$(cat "${stdout}")" in
+                *"warning: ${want_prefix}/winetricks.log not found"*) ;;
+                *) fail "command line did not use ${want_prefix}" ;;
+            esac
+            case "$(cat "${wine_log}")" in
+                *"PREFIX=${want_prefix}"*) ;;
+                *) fail "wine did not see ${want_prefix}" ;;
+            esac
+            ;;
+        version)
+            if [ "${count}" -ne 0 ]; then
+                fail "version opened a menu"
+            fi
+            if [ -s "${wine_log}" ]; then
+                fail "version started wine"
+            fi
+            case "$(cat "${stdout}")" in
+                *"sha256sum:"*) ;;
+                *) fail "version output missing marker" ;;
+            esac
+            ;;
+        *)
+            fail "unknown expect ${expect}"
+            ;;
+    esac
+
+    if [ "${kind}" = "prefix-arg" ]; then
+        case "$(cat "${wine_log}")" in
+            *"PREFIX=${want_prefix}"*) ;;
+            *) fail "prefix= did not select ${want_prefix}" ;;
+        esac
+    fi
+
+    case "${kind}" in
+        version-custom)
+            if [ -e "${want_prefix}" ]; then
+                fail "version created ${want_prefix}"
+            fi
+            ;;
+        version-unset|version-empty)
+            if [ -e "${case_home}/.wine" ]; then
+                fail "version created a prefix"
+            fi
+            ;;
+    esac
+
+    printf 'ok %s %s\n' "${wt_shell}" "${name}"
+}
+
+run_case unset-auto unset chooser zenity --optout
+run_case unset-gui unset chooser zenity --gui --optout
+run_case unset-kdialog unset chooser kdialog --gui=kdialog --optout
+run_case empty-auto empty chooser zenity --optout
+run_case empty-gui empty chooser zenity --gui --optout
+run_case custom-auto custom action zenity --optout
+run_case custom-gui custom action zenity --gui --optout
+run_case custom-kdialog custom action kdialog --gui=kdialog --optout
+run_case missing-gui missing action zenity --gui --optout
+run_case default-gui explicit-default action zenity --gui --optout
+run_case cli-custom cli-custom cli zenity --optout list-installed
+run_case cli-unset cli-unset cli zenity --optout list-installed
+run_case prefix-arg prefix-arg chooser zenity --optout prefix=sampleprefix
+run_case version-unset version-unset version zenity --version
+run_case version-empty version-empty version zenity --version
+run_case version-custom version-custom version zenity --version
+
+printf 'passed %s\n' "${wt_shell}"

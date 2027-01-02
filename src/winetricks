@@ -176,6 +176,17 @@ XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 W_COUNTRY=""
 W_PREFIXES_ROOT="${WINE_PREFIXES:-${XDG_DATA_HOME}/wineprefixes}"
 
+# Remember a caller-supplied WINEPREFIX before winetricks_wine_setup replaces
+# an unset or empty value with ${HOME}/.wine. After that fallback the two
+# cases are indistinguishable, so the GUI would always open the prefix
+# chooser. An empty string is not an explicit selection. prefix= on the
+# command line is applied later and does not count as this environment value.
+if test "${WINEPREFIX}"; then
+    WINETRICKS_EXPLICIT_WINEPREFIX=1
+else
+    WINETRICKS_EXPLICIT_WINEPREFIX=
+fi
+
 # For temp files before $WINEPREFIX is available:
 if [ -x "$(command -v mktemp 2>/dev/null)" ] ; then
     W_TMP_EARLY="$(mktemp -d "${TMPDIR:-/tmp}/winetricks.XXXXXXXX")"
@@ -4984,8 +4995,15 @@ winetricks_init()
         w_try_mkdir -q "${WINETRICKS_METADATA}/${_W_cat}"
     done
 
-    # Which subdirectory of WINETRICKS_METADATA is currently active (or main, if none)
-    WINETRICKS_CURMENU=prefix
+    # Which subdirectory of WINETRICKS_METADATA is currently active (or main, if none).
+    # A caller-supplied WINEPREFIX opens that prefix's action menu (main).
+    # Cancel there returns to the prefix chooser, and cancel on the chooser exits.
+    # Unset or empty WINEPREFIX keeps the chooser as the first screen.
+    if test "${WINETRICKS_EXPLICIT_WINEPREFIX}"; then
+        WINETRICKS_CURMENU=main
+    else
+        WINETRICKS_CURMENU=prefix
+    fi
 
     # Delete work directory after each run, on exit either graceful or abrupt
     trap winetricks_cleanup EXIT HUP INT QUIT ABRT
