@@ -19,85 +19,105 @@
 #   License along with this program.  If not, see
 #   <https://www.gnu.org/licenses/>.
 
-import requests
-import getpass
-import json
-import sys
-import os
 import ntpath
-import magic
+import os
+import sys
+import time
 from urllib.parse import urljoin
 
+import magic
+import requests
+
 GITHUB_API = 'https://api.github.com'
-
-def check_status(res, j):
-    if res.status_code >= 400:
-        msg = j.get('message', 'UNDEFINED')
-        print('ERROR: %s' % msg)
-        return 1
-    return 0
+REQUEST_TIMEOUT = 30
+RELEASE_LOOKUP_ATTEMPTS = 3
 
 
-def create_release(owner, repo, tag, token):
-    url = urljoin(GITHUB_API, '/'.join(['repos', owner, repo, 'releases']))
-    headers = {'Authorization': token}
+def check_status(res, expected_status):
+    if res.status_code == expected_status:
+        return True
+
+    try:
+        body = res.json()
+    except ValueError:
+        body = None
+    message = body.get('message') if isinstance(body, dict) else None
+    detail = ': %s' % message if message else ''
+    print('ERROR: HTTP %s%s' % (res.status_code, detail), file=sys.stderr)
+    return False
+
+
+def create_release(url, tag, headers):
     data = {'tag_name': tag, 'name': tag, 'body': 'winetricks - %s' % tag}
-    res = requests.post(url, auth=(owner, token), data=json.dumps(data), headers=headers)
-
-    j = json.loads(res.text)
-    if check_status(res, j):
-        return 1
-    return 0
+    res = requests.post(url, json=data, headers=headers, timeout=REQUEST_TIMEOUT)
+    return check_status(res, 201)
 
 
 def upload_asset(path, owner, repo, tag):
-    token = os.environ['GITHUB_TOKEN']
+    token = os.environ.get('GITHUB_TOKEN')
+    if not token:
+        print('ERROR: GITHUB_TOKEN is required', file=sys.stderr)
+        return 1
+    headers = {'Authorization': 'Bearer %s' % token}
+    releases_url = urljoin(GITHUB_API, '/'.join(['repos', owner, repo, 'releases']))
+    lookup_url = '/'.join([releases_url, 'tags', tag])
 
-    url = urljoin(GITHUB_API,
-                  '/'.join(['repos', owner, repo, 'releases', 'tags', tag]))
-    res = requests.get(url)
-
-    j = json.loads(res.text)
-    if check_status(res, j):
-        # release must not exist, creating release from tag
-        if create_release(owner, repo, tag, token):
-            return 0
-        else:
-            # Need to start over with uploading now that release is created
-            # Return 1 to indicate we need to run upload_asset again
+    # Create at most once. Retry only while the new release is still missing.
+    for attempt in range(RELEASE_LOOKUP_ATTEMPTS):
+        res = requests.get(lookup_url, headers=headers, timeout=REQUEST_TIMEOUT)
+        if res.status_code != 404:
+            break
+        if attempt == 0 and not create_release(releases_url, tag, headers):
             return 1
-    upload_url = j['upload_url']
-    upload_url = upload_url.split('{')[0]
-
-    fname = ntpath.basename(path)
-    with open(path) as f:
-        contents = f.read()
+        if attempt < RELEASE_LOOKUP_ATTEMPTS - 1:
+            time.sleep(1)
+    if not check_status(res, 200):
+        return 1
 
     try:
-        content_type = mime.from_file(path)
-    except:
-        content = magic.detect_from_filename(path)
-        content_type = content.name
+        body = res.json()
+    except ValueError as exc:
+        raise ValueError('Release response contains invalid JSON') from exc
+    upload_url = body.get('upload_url') if isinstance(body, dict) else None
+    upload_url = upload_url.partition('{')[0] if isinstance(upload_url, str) else ''
+    if not upload_url:
+        print('ERROR: Release response has no upload_url', file=sys.stderr)
+        return 1
 
-    headers = {'Content-Type': content_type, 'Authorization': token}
+    fname = ntpath.basename(path)
+    with open(path, 'rb') as f:
+        contents = f.read()
+
+    if hasattr(magic, 'from_file'):
+        content_type = magic.from_file(path, mime=True)
+    else:
+        content_type = magic.detect_from_filename(path).mime_type
+
+    headers['Content-Type'] = content_type
     params = {'name': fname}
 
-    res = requests.post(upload_url, data=contents, auth=(owner, token),
-                        headers=headers, params=params)
+    res = requests.post(upload_url, data=contents, headers=headers, params=params,
+                        timeout=REQUEST_TIMEOUT)
 
-    j = json.loads(res.text)
-    if check_status(res, j):
-        return 0
+    if not check_status(res, 201):
+        return 1
     print('SUCCESS: %s uploaded' % fname)
     return 0
 
-if __name__ == '__main__':
-    path = sys.argv[1]
-    owner = sys.argv[2]
-    repo = sys.argv[3]
-    tag = sys.argv[4]
+
+def main():
+    if len(sys.argv) < 5:
+        print('Usage: %s PATH OWNER REPO TAG' % sys.argv[0], file=sys.stderr)
+        return 1
+    path, owner, repo, tag = sys.argv[1:5]
     if not os.path.isabs(path):
         path = os.path.join(os.path.dirname(os.path.realpath(__file__)), path)
-    ret = 1  # Run upload_asset at least once.
-    while ret:
-        ret = upload_asset(path, owner, repo, tag)
+    try:
+        return upload_asset(path, owner, repo, tag)
+    except (OSError, ValueError) as exc:
+        print('ERROR: %s' % exc, file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
