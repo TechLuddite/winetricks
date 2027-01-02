@@ -753,6 +753,10 @@ w_try()
     esac
     status=$?
 
+    if test "${_W_TRY_RETURN_STATUS}" = 1; then
+        return "${status}"
+    fi
+
     en_ms_5="exit status ${status} - user selected 'Cancel'"
     en_ms_105="exit status ${status} - normal, user selected 'restart now'"
     en_ms_194="exit status ${status} - normal, user selected 'restart later'"
@@ -1427,7 +1431,7 @@ w_dotnet_verify()
 
     # for 'run, netfx_setupverifier.exe /q:a /c:"setupverifier2.exe"' line
     # shellcheck disable=SC2140
-    w_ahk_do "
+    _W_AHK_RETURN_STATUS=1 w_ahk_do "
         SetTitleMatchMode, 2
         ; FIXME; this only works the first time? Check if it's already verified somehow..
 
@@ -1448,7 +1452,7 @@ w_dotnet_verify()
             ifWinExist, Verification Utility, Product verification failed
             {
                 process, close, setupverifier2.exe
-                exit 1
+                ExitApp, 1
             }
             ifWinExist, Verification Utility, Product verification succeeded
             {
@@ -1459,6 +1463,7 @@ w_dotnet_verify()
     "
     dn_status="$?"
     w_info ".Net Verifier returned ${dn_status}"
+    return "${dn_status}"
 }
 
 # Checks if the user can run the self-update/rollback commands
@@ -1935,7 +1940,7 @@ w_ahk_do()
 w_opt_unattended = ${W_OPT_UNATTENDED:-0}
 $@
 _EOF_
-    w_try "${WINE}" "${W_CACHE_WIN}\\ahk\\AutoHotkeyU32.exe" "${W_TMP_WIN}\\${W_PACKAGE}.ahk"
+    _W_TRY_RETURN_STATUS=${_W_AHK_RETURN_STATUS:-0} w_try "${WINE}" "${W_CACHE_WIN}\\ahk\\AutoHotkeyU32.exe" "${W_TMP_WIN}\\${W_PACKAGE}.ahk"
 }
 
 # Function to protect Wine-specific sections of code.
@@ -5584,13 +5589,16 @@ winetricks_install_app()
 
 winetricks_verify()
 {
-    "verify_${cmd}" 2>/dev/null
-    verify_status=$?
-    case ${verify_status} in
-        0) w_warn "verify_${cmd} succeeded!" ;;
-        127) echo "verify_${cmd} not found, not verifying ${cmd}" ;;
-        *) w_die "verify_${cmd} failed!" ;;
-    esac
+    if ! command -v "verify_${cmd}" >/dev/null 2>&1; then
+        echo "verify_${cmd} not found, not verifying ${cmd}"
+        return 0
+    fi
+
+    if "verify_${cmd}" 2>/dev/null; then
+        w_warn "verify_${cmd} succeeded!"
+    else
+        w_die "verify_${cmd} failed!"
+    fi
 }
 
 #---- Builtin Verbs ----
