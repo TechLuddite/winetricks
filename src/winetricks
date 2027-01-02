@@ -2655,6 +2655,8 @@ w_workaround_wine_bug()
 }
 
 # Function for verbs to register themselves so they show up in the menu.
+# Escape the dollar sign in prefix-dependent paths so the .vars file
+# expands them when sourced with the active prefix.
 # Example:
 # w_metadata cmd dlls \
 #    title="MS cmd.exe" \
@@ -2662,7 +2664,7 @@ w_workaround_wine_bug()
 #    year="2004" \
 #    media="download" \
 #    file1="Q811493_W2K_SP4_X86_EN.exe" \
-#    installed_file1="${W_SYSTEM32_DLLS_WIN}/cmd.exe"
+#    installed_file1="\${W_SYSTEM32_DLLS_WIN}/cmd.exe"
 
 w_metadata()
 {
@@ -2796,11 +2798,9 @@ w_do_call()
         unset conflicts installed_file1 installed_exe1
 
         if winetricks_metadata_exists "$1"; then
-            # shellcheck disable=SC1090
-            . "${WINETRICKS_METADATA}"/*/"${1}.vars"
+            _W_metadata_verb="$1"
         elif winetricks_metadata_exists "${cmd}"; then
-            # shellcheck disable=SC1090
-            . "${WINETRICKS_METADATA}"/*/"${cmd}.vars"
+            _W_metadata_verb="${cmd}"
         elif test "${cmd}" = native || test "${cmd}" = disabled || test "${cmd}" = builtin || test "${cmd}" = default; then
             # ugly special case - can't have metadata for these verbs until we allow arbitrary parameters
             w_override_dlls "${cmd}" "${arg}"
@@ -2820,6 +2820,17 @@ w_do_call()
                     apps-0|benchmarks-0) winetricks_set_wineprefix "${cmd}";;
                     *) winetricks_set_wineprefix "${_W_prefix_name}";;
                 esac
+                ;;
+        esac
+
+        # Load paths after selecting the prefix so they use its directories.
+        # shellcheck disable=SC1090
+        . "${WINETRICKS_METADATA}"/*/"${_W_metadata_verb}.vars"
+        unset _W_metadata_verb
+
+        case "${W_PLATFORM}" in
+            windows_cmd|wine_cmd) ;;
+            *)
                 # If it's a new wineprefix, give it metadata
                 if test ! -f "${WINEPREFIX}"/wrapper.cfg; then
                     echo ww_name=\""${title}"\" > "${WINEPREFIX}"/wrapper.cfg
@@ -5059,8 +5070,6 @@ winetricks_init()
     # Whether to automate installs (0=no, 1=yes)
     winetricks_set_unattended "${W_OPT_UNATTENDED:-0}"
 
-    # We have to call this here, because it needs to be called before w_metadata
-    # Unfortunately, that means we run wine before the gui runs. Avoiding that would take quite the refactor..
     winetricks_wine_setup "$@"
 }
 
@@ -5746,7 +5755,7 @@ w_metadata amstream dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/amstream.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/amstream.dll"
 
 load_amstream()
 {
@@ -5772,7 +5781,7 @@ w_metadata art2kmin dlls \
     year="2000" \
     media="download" \
     file1="art2kmin.exe" \
-    installed_file1="${W_COMMONFILES_X86_WIN}/Microsoft Shared/MSDesigners98/MDT2DBNS.DLL"
+    installed_file1="\${W_COMMONFILES_X86_WIN}/Microsoft Shared/MSDesigners98/MDT2DBNS.DLL"
 
 load_art2kmin()
 {
@@ -5788,7 +5797,7 @@ w_metadata art2k7min dlls \
     year="2007" \
     media="download" \
     file1="AccessRuntime.exe" \
-    installed_file1="${W_COMMONFILES_X86_WIN}/Microsoft Shared/OFFICE12/ACEES.DLL"
+    installed_file1="\${W_COMMONFILES_X86_WIN}/Microsoft Shared/OFFICE12/ACEES.DLL"
 
 load_art2k7min()
 {
@@ -5808,7 +5817,7 @@ w_metadata atmlib dlls \
     year="2009" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/atmlib.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/atmlib.dll"
 
 load_atmlib()
 {
@@ -5824,7 +5833,7 @@ w_metadata avifil32 dlls \
     year="2009" \
     media="download" \
     file1="windowsserver2003.windowsxp-kb971557-x64-enu_32943d879a20893dace5191677c4e499aaef0ef8.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/avifil32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/avifil32.dll"
 
 load_avifil32()
 {
@@ -5848,7 +5857,7 @@ w_metadata cabinet dlls \
     year="2002" \
     media="download" \
     file1="MDAC_TYP.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/cabinet.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/cabinet.dll"
 
 load_cabinet()
 {
@@ -5872,7 +5881,7 @@ w_metadata cmd dlls \
     year="2004" \
     media="download" \
     file1="Q811493_W2K_SP4_X86_EN.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/cmd.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/cmd.exe"
 
 load_cmd()
 {
@@ -5890,7 +5899,7 @@ w_metadata cnc_ddraw dlls \
     year="2021" \
     media="download" \
     file1="cnc-ddraw-v7.0.0.0.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/Shaders/readme.txt"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/Shaders/readme.txt"
 
 load_cnc_ddraw()
 {
@@ -5934,7 +5943,7 @@ w_metadata comctl32 dlls \
     year="2001" \
     media="download" \
     file1="CC32inst.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/comctl32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/comctl32.dll"
 
 load_comctl32()
 {
@@ -5967,7 +5976,7 @@ w_metadata comctl32ocx dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mscomctl.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mscomctl.ocx"
 
 load_comctl32ocx()
 {
@@ -5986,7 +5995,7 @@ w_metadata comdlg32ocx dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/comdlg32.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/comdlg32.ocx"
 
 load_comdlg32ocx()
 {
@@ -6003,7 +6012,7 @@ w_metadata crypt32 dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X64.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/crypt32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/crypt32.dll"
 
 load_crypt32()
 {
@@ -6028,7 +6037,7 @@ w_metadata crypt32_winxp dlls \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/crypt32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/crypt32.dll"
 
 load_crypt32_winxp()
 {
@@ -6050,7 +6059,7 @@ w_metadata binkw32 dlls \
     year="2000" \
     media="download" \
     file1="__32-binkw32.dll3.0.0.0.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/binkw32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/binkw32.dll"
 
 load_binkw32()
 {
@@ -6075,7 +6084,7 @@ w_metadata d2gl dlls \
     year="2023" \
     media="download" \
     file1="D2GL.v1.3.3.zip" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Diablo II/glide3x.dll" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Diablo II/glide3x.dll" \
     homepage="https://github.com/bayaraa/d2gl"
 
 load_d2gl()
@@ -6094,7 +6103,7 @@ w_metadata d3dcompiler_42 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dcompiler_42.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dcompiler_42.dll"
 
 load_d3dcompiler_42()
 {
@@ -6126,7 +6135,7 @@ w_metadata d3dcompiler_43 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dcompiler_43.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dcompiler_43.dll"
 
 load_d3dcompiler_43()
 {
@@ -6159,7 +6168,7 @@ w_metadata d3dcompiler_46 dlls \
     year="2012" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dcompiler_46.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dcompiler_46.dll"
 
 load_d3dcompiler_46()
 {
@@ -6186,7 +6195,7 @@ w_metadata d3dcompiler_47 dlls \
     year="2013" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dcompiler_47.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dcompiler_47.dll"
 
 load_d3dcompiler_47()
 {
@@ -6211,7 +6220,7 @@ w_metadata d3drm dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3drm.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3drm.dll"
 
 load_d3drm()
 {
@@ -6231,7 +6240,7 @@ w_metadata d3dx9 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_43.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_43.dll"
 
 load_d3dx9()
 {
@@ -6266,7 +6275,7 @@ w_metadata d3dx9_24 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_24.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_24.dll"
 
 load_d3dx9_24()
 {
@@ -6281,7 +6290,7 @@ w_metadata d3dx9_25 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_25.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_25.dll"
 
 load_d3dx9_25()
 {
@@ -6296,7 +6305,7 @@ w_metadata d3dx9_26 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_26.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_26.dll"
 
 load_d3dx9_26()
 {
@@ -6311,7 +6320,7 @@ w_metadata d3dx9_27 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_27.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_27.dll"
 
 load_d3dx9_27()
 {
@@ -6326,7 +6335,7 @@ w_metadata d3dx9_28 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_28.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_28.dll"
 
 load_d3dx9_28()
 {
@@ -6341,7 +6350,7 @@ w_metadata d3dx9_29 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_29.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_29.dll"
 
 load_d3dx9_29()
 {
@@ -6356,7 +6365,7 @@ w_metadata d3dx9_30 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_30.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_30.dll"
 
 load_d3dx9_30()
 {
@@ -6371,7 +6380,7 @@ w_metadata d3dx9_31 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_31.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_31.dll"
 
 load_d3dx9_31()
 {
@@ -6386,7 +6395,7 @@ w_metadata d3dx9_32 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_32.dll"
 
 load_d3dx9_32()
 {
@@ -6401,7 +6410,7 @@ w_metadata d3dx9_33 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_33.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_33.dll"
 
 load_d3dx9_33()
 {
@@ -6416,7 +6425,7 @@ w_metadata d3dx9_34 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_34.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_34.dll"
 
 load_d3dx9_34()
 {
@@ -6431,7 +6440,7 @@ w_metadata d3dx9_35 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_35.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_35.dll"
 
 load_d3dx9_35()
 {
@@ -6446,7 +6455,7 @@ w_metadata d3dx9_36 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_36.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_36.dll"
 
 load_d3dx9_36()
 {
@@ -6461,7 +6470,7 @@ w_metadata d3dx9_37 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_37.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_37.dll"
 
 load_d3dx9_37()
 {
@@ -6476,7 +6485,7 @@ w_metadata d3dx9_38 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_38.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_38.dll"
 
 load_d3dx9_38()
 {
@@ -6491,7 +6500,7 @@ w_metadata d3dx9_39 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_39.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_39.dll"
 
 load_d3dx9_39()
 {
@@ -6506,7 +6515,7 @@ w_metadata d3dx9_40 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_40.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_40.dll"
 
 load_d3dx9_40()
 {
@@ -6521,7 +6530,7 @@ w_metadata d3dx9_41 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_41.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_41.dll"
 
 load_d3dx9_41()
 {
@@ -6536,7 +6545,7 @@ w_metadata d3dx9_42 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_42.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_42.dll"
 
 load_d3dx9_42()
 {
@@ -6551,7 +6560,7 @@ w_metadata d3dx9_43 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx9_43.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx9_43.dll"
 
 load_d3dx9_43()
 {
@@ -6566,7 +6575,7 @@ w_metadata d3dx11_42 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx11_42.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx11_42.dll"
 
 load_d3dx11_42()
 {
@@ -6598,7 +6607,7 @@ w_metadata d3dx11_43 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx11_43.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx11_43.dll"
 
 load_d3dx11_43()
 {
@@ -6630,7 +6639,7 @@ w_metadata d3dx10 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx10_33.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx10_33.dll"
 
 load_d3dx10()
 {
@@ -6663,7 +6672,7 @@ w_metadata d3dx10_43 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dx10_43.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dx10_43.dll"
 
 load_d3dx10_43()
 {
@@ -6695,7 +6704,7 @@ w_metadata d3dxof dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3dxof.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3dxof.dll"
 
 load_d3dxof()
 {
@@ -6715,7 +6724,7 @@ w_metadata dbghelp dlls \
     year="2008" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dbghelp.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dbghelp.dll"
 
 load_dbghelp()
 {
@@ -6735,7 +6744,7 @@ w_metadata devenum dlls \
     media="download" \
     conflicts="quartz" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/devenum.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/devenum.dll"
 
 load_devenum()
 {
@@ -6756,7 +6765,7 @@ w_metadata dinput dlls \
     media="download" \
     conflicts="dinputto8" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dinput.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dinput.dll"
 
 load_dinput()
 {
@@ -6776,7 +6785,7 @@ w_metadata dinput8 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dinput8.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dinput8.dll"
 
 load_dinput8()
 {
@@ -6800,7 +6809,7 @@ w_metadata dinputto8 dlls \
     media="download" \
     conflicts="dinput" \
     file1="dinput.dll" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dinput.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dinput.dll"
 
 load_dinputto8()
 {
@@ -6817,7 +6826,7 @@ w_metadata directmusic dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmusic.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmusic.dll"
 
 load_directmusic()
 {
@@ -6870,7 +6879,7 @@ w_metadata directplay dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dplayx.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dplayx.dll"
 
 load_directplay()
 {
@@ -6917,9 +6926,9 @@ w_metadata dpvoice dlls \
     year="2002" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dpvoice.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/dpvvox.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/dpvacm.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dpvoice.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/dpvvox.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/dpvacm.dll"
 
 load_dpvoice()
 {
@@ -6945,7 +6954,7 @@ w_metadata dsdmo dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dsdmo.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dsdmo.dll"
 
 load_dsdmo()
 {
@@ -7002,7 +7011,7 @@ w_metadata dxsdk_aug2006 apps \
     year="2006" \
     media="download" \
     file1="dxsdk_aug2006.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft DirectX SDK (August 2006)/Lib/x86/d3d10.lib"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft DirectX SDK (August 2006)/Lib/x86/d3d10.lib"
 
 load_dxsdk_aug2006()
 {
@@ -7025,7 +7034,7 @@ w_metadata dxsdk_jun2010 apps \
     year="2010" \
     media="download" \
     file1="DXSDK_Jun10.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft DirectX SDK (June 2010)/Lib/x86/d3d11.lib"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft DirectX SDK (June 2010)/Lib/x86/d3d11.lib"
 
 load_dxsdk_jun2010()
 {
@@ -7048,7 +7057,7 @@ w_metadata dxtrans dlls \
     year="2002" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dxtrans.dll" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dxtrans.dll" \
 
 load_dxtrans()
 {
@@ -7123,9 +7132,9 @@ w_metadata dxvk1000 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.0.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1000()
 {
@@ -7140,9 +7149,9 @@ w_metadata dxvk1001 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.0.1.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1001()
 {
@@ -7157,9 +7166,9 @@ w_metadata dxvk1002 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.0.2.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1002()
 {
@@ -7174,9 +7183,9 @@ w_metadata dxvk1003 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.0.3.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1003()
 {
@@ -7191,9 +7200,9 @@ w_metadata dxvk1011 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.1.1.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1011()
 {
@@ -7208,9 +7217,9 @@ w_metadata dxvk1020 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.2.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1020()
 {
@@ -7225,9 +7234,9 @@ w_metadata dxvk1021 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.2.1.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1021()
 {
@@ -7242,9 +7251,9 @@ w_metadata dxvk1022 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.2.2.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1022()
 {
@@ -7259,9 +7268,9 @@ w_metadata dxvk1023 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.2.3.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1023()
 {
@@ -7276,9 +7285,9 @@ w_metadata dxvk1030 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.3.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1030()
 {
@@ -7293,9 +7302,9 @@ w_metadata dxvk1031 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.3.1.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1031()
 {
@@ -7310,9 +7319,9 @@ w_metadata dxvk1032 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.3.2.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1032()
 {
@@ -7327,9 +7336,9 @@ w_metadata dxvk1033 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.3.3.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1033()
 {
@@ -7344,9 +7353,9 @@ w_metadata dxvk1034 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.3.4.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1034()
 {
@@ -7361,9 +7370,9 @@ w_metadata dxvk1040 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1040()
 {
@@ -7378,9 +7387,9 @@ w_metadata dxvk1041 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.1.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1041()
 {
@@ -7395,9 +7404,9 @@ w_metadata dxvk1042 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.2.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1042()
 {
@@ -7412,9 +7421,9 @@ w_metadata dxvk1043 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.3.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1043()
 {
@@ -7429,9 +7438,9 @@ w_metadata dxvk1044 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.4.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1044()
 {
@@ -7446,9 +7455,9 @@ w_metadata dxvk1045 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.5.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1045()
 {
@@ -7463,9 +7472,9 @@ w_metadata dxvk1046 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.4.6.tar.gz" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1046()
 {
@@ -7482,10 +7491,10 @@ w_metadata dxvk1050 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1050()
 {
@@ -7500,10 +7509,10 @@ w_metadata dxvk1051 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1051()
 {
@@ -7518,10 +7527,10 @@ w_metadata dxvk1052 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1052()
 {
@@ -7536,10 +7545,10 @@ w_metadata dxvk1053 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1053()
 {
@@ -7554,10 +7563,10 @@ w_metadata dxvk1054 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.4.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1054()
 {
@@ -7572,10 +7581,10 @@ w_metadata dxvk1055 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.5.5.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1055()
 {
@@ -7590,10 +7599,10 @@ w_metadata dxvk1060 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.6.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1060()
 {
@@ -7608,10 +7617,10 @@ w_metadata dxvk1061 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.6.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1061()
 {
@@ -7626,10 +7635,10 @@ w_metadata dxvk1070 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.7.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1070()
 {
@@ -7644,10 +7653,10 @@ w_metadata dxvk1071 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.7.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1071()
 {
@@ -7662,10 +7671,10 @@ w_metadata dxvk1072 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.7.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1072()
 {
@@ -7680,10 +7689,10 @@ w_metadata dxvk1073 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.7.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1073()
 {
@@ -7698,10 +7707,10 @@ w_metadata dxvk1080 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.8.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1080()
 {
@@ -7716,10 +7725,10 @@ w_metadata dxvk1081 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.8.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1081()
 {
@@ -7734,10 +7743,10 @@ w_metadata dxvk1090 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.9.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1090()
 {
@@ -7752,10 +7761,10 @@ w_metadata dxvk1091 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.9.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1091()
 {
@@ -7770,10 +7779,10 @@ w_metadata dxvk1092 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.9.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1092()
 {
@@ -7788,10 +7797,10 @@ w_metadata dxvk1093 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.9.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1093()
 {
@@ -7806,10 +7815,10 @@ w_metadata dxvk1094 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.9.4.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1094()
 {
@@ -7824,10 +7833,10 @@ w_metadata dxvk1100 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.10.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1100()
 {
@@ -7842,10 +7851,10 @@ w_metadata dxvk1101 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.10.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1101()
 {
@@ -7860,10 +7869,10 @@ w_metadata dxvk1102 dlls \
     year="2017" \
     media="download" \
     file1="dxvk-1.10.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1102()
 {
@@ -7878,10 +7887,10 @@ w_metadata dxvk1103 dlls \
     year="2022" \
     media="download" \
     file1="dxvk-1.10.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file6="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file6="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk1103()
 {
@@ -7896,10 +7905,10 @@ w_metadata dxvk2000 dlls \
     year="2022" \
     media="download" \
     file1="dxvk-2.0.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2000()
 {
@@ -7914,10 +7923,10 @@ w_metadata dxvk2010 dlls \
     year="2023" \
     media="download" \
     file1="dxvk-2.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2010()
 {
@@ -7931,10 +7940,10 @@ w_metadata dxvk2020 dlls \
     year="2023" \
     media="download" \
     file1="dxvk-2.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2020()
 {
@@ -7948,10 +7957,10 @@ w_metadata dxvk2030 dlls \
     year="2023" \
     media="download" \
     file1="dxvk-2.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2030()
 {
@@ -7965,11 +7974,11 @@ w_metadata dxvk2040 dlls \
     year="2024" \
     media="download" \
     file1="dxvk-2.4.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2040()
 {
@@ -7983,11 +7992,11 @@ w_metadata dxvk2041 dlls \
     year="2024" \
     media="download" \
     file1="dxvk-2.4.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2041()
 {
@@ -8001,11 +8010,11 @@ w_metadata dxvk2050 dlls \
     year="2024" \
     media="download" \
     file1="dxvk-2.5.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2050()
 {
@@ -8019,11 +8028,11 @@ w_metadata dxvk2051 dlls \
     year="2024" \
     media="download" \
     file1="dxvk-2.5.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2051()
 {
@@ -8037,11 +8046,11 @@ w_metadata dxvk2052 dlls \
     year="2024" \
     media="download" \
     file1="dxvk-2.5.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2052()
 {
@@ -8055,11 +8064,11 @@ w_metadata dxvk2053 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.5.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2053()
 {
@@ -8073,11 +8082,11 @@ w_metadata dxvk2060 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.6.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2060()
 {
@@ -8091,11 +8100,11 @@ w_metadata dxvk2061 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.6.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2061()
 {
@@ -8109,11 +8118,11 @@ w_metadata dxvk2062 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.6.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2062()
 {
@@ -8127,11 +8136,11 @@ w_metadata dxvk2070 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.7.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2070()
 {
@@ -8145,11 +8154,11 @@ w_metadata dxvk2071 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-2.7.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk2071()
 {
@@ -8164,11 +8173,11 @@ w_metadata dxvk dlls \
     publisher="Philip Rebohle" \
     year="2024" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk()
 {
@@ -8244,11 +8253,11 @@ w_metadata dxvk_async dlls \
     publisher="Ph42oN" \
     year="2025" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
-    installed_file4="${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
-    installed_file5="${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d8.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d9.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/d3d10core.dll" \
+    installed_file4="\${W_SYSTEM32_DLLS_WIN}/d3d11.dll" \
+    installed_file5="\${W_SYSTEM32_DLLS_WIN}/dxgi.dll"
 
 load_dxvk_async()
 {
@@ -8312,8 +8321,8 @@ w_metadata dxvk_nvapi0061 dlls \
     year="2023" \
     media="download" \
     file1="dxvk-nvapi-v0.6.1.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
 
 load_dxvk_nvapi0061()
 {
@@ -8327,8 +8336,8 @@ w_metadata dxvk_nvapi009 dlls \
     year="2025" \
     media="download" \
     file1="dxvk-nvapi-v0.9.0.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
 
 load_dxvk_nvapi009()
 {
@@ -8343,8 +8352,8 @@ w_metadata dxvk_nvapi dlls \
     publisher="Jens Peters" \
     year="2025" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
 
 load_dxvk_nvapi()
 {
@@ -8421,8 +8430,8 @@ w_metadata vkd3d dlls \
     publisher="Hans-Kristian Arntzen " \
     year="2020" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d12.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/d3d12core.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d12.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/d3d12core.dll"
 
 load_vkd3d()
 {
@@ -8442,7 +8451,7 @@ w_metadata dmusic32 dlls \
     year="2006" \
     media="download" \
     file1="../directx9/directx_apr2006_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmusic32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmusic32.dll"
 
 load_dmusic32()
 {
@@ -8462,7 +8471,7 @@ w_metadata dmband dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmband.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmband.dll"
 
 load_dmband()
 {
@@ -8483,7 +8492,7 @@ w_metadata dmcompos dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmcompos.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmcompos.dll"
 
 load_dmcompos()
 {
@@ -8504,7 +8513,7 @@ w_metadata dmime dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmime.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmime.dll"
 
 load_dmime()
 {
@@ -8525,7 +8534,7 @@ w_metadata dmloader dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmloader.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmloader.dll"
 
 load_dmloader()
 {
@@ -8546,7 +8555,7 @@ w_metadata dmscript dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmscript.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmscript.dll"
 
 load_dmscript()
 {
@@ -8567,7 +8576,7 @@ w_metadata dmstyle dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmstyle.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmstyle.dll"
 
 load_dmstyle()
 {
@@ -8588,7 +8597,7 @@ w_metadata dmsynth dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmsynth.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmsynth.dll"
 
 load_dmsynth()
 {
@@ -8609,7 +8618,7 @@ w_metadata dmusic dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dmusic.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dmusic.dll"
 
 load_dmusic()
 {
@@ -8630,7 +8639,7 @@ w_metadata dswave dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dswave.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dswave.dll"
 
 load_dswave()
 {
@@ -8652,7 +8661,7 @@ w_metadata dotnet11 dlls \
     media="download" \
     conflicts="dotnet20sdk" \
     file1="dotnetfx.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v1.1.4322/ndpsetup.ico"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v1.1.4322/ndpsetup.ico"
 
 load_dotnet11()
 {
@@ -8712,7 +8721,7 @@ w_metadata dotnet11sp1 dlls \
     year="2004" \
     media="download" \
     file1="NDP1.1sp1-KB867460-X86.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v1.1.4322/CONFIG/web_hightrust.config.default"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v1.1.4322/CONFIG/web_hightrust.config.default"
 
 load_dotnet11sp1()
 {
@@ -8772,7 +8781,7 @@ w_metadata dotnet20 dlls \
     media="download" \
     conflicts="dotnet20sp1 dotnet20sp2 dotnet30sp1 dotnet35" \
     file1="dotnetfx.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v2.0.50727/MSBuild.exe"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v2.0.50727/MSBuild.exe"
 
 load_dotnet20()
 {
@@ -8853,7 +8862,7 @@ w_metadata dotnet20sdk apps \
     media="download" \
     conflicts="dotnet11 dotnet20sp1 dotnet20sp2 dotnet30 dotnet40" \
     file1="setup.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft.NET/SDK/v2.0/Bin/cordbg.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft.NET/SDK/v2.0/Bin/cordbg.exe"
 
 load_dotnet20sdk()
 {
@@ -8924,7 +8933,7 @@ w_metadata dotnet20sp1 dlls \
     media="download" \
     conflicts="dotnet20sp2" \
     file1="NetFx20SP1_x86.exe" \
-    installed_file1="${W_WINDIR_WIN}/dotnet20sp1.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet20sp1.installed.workaround"
 
 load_dotnet20sp1()
 {
@@ -8988,7 +8997,7 @@ w_metadata dotnet20sp2 dlls \
     media="download" \
     conflicts="dotnet11" \
     file1="NetFx20SP2_x86.exe" \
-    installed_file1="${W_WINDIR_WIN}/winsxs/manifests/x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_8.0.50727.3053_x-ww_b80fa8ca.cat"
+    installed_file1="\${W_WINDIR_WIN}/winsxs/manifests/x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_8.0.50727.3053_x-ww_b80fa8ca.cat"
 
 load_dotnet20sp2()
 {
@@ -9044,7 +9053,7 @@ w_metadata dotnet30 dlls \
     media="download" \
     conflicts="dotnet11 dotnet30sp1 dotnet35 dotnet35sp1" \
     file1="dotnetfx3.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.0/Microsoft .NET Framework 3.0/logo.bmp"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.0/Microsoft .NET Framework 3.0/logo.bmp"
 
 load_dotnet30()
 {
@@ -9121,7 +9130,7 @@ w_metadata dotnet30sp1 dlls \
     media="download" \
     conflicts="dotnet11 dotnet20sdk" \
     file1="NetFx30SP1_x86.exe" \
-    installed_file1="${W_WINDIR_WIN}/dotnet30sp1.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet30sp1.installed.workaround"
 
 load_dotnet30sp1()
 {
@@ -9176,7 +9185,7 @@ w_metadata dotnet35 dlls \
     media="download" \
     conflicts="dotnet11 dotnet20sdk dotnet20sp2 dotnet30" \
     file1="dotnetfx35.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.5/MSBuild.exe"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.5/MSBuild.exe"
 
 load_dotnet35()
 {
@@ -9219,7 +9228,7 @@ w_metadata dotnet35sp1 dlls \
     media="download" \
     conflicts="dotnet11 dotnet20sp1" \
     file1="dotnetfx35.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.5/msbuild.exe.config"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v3.5/msbuild.exe.config"
 
 load_dotnet35sp1()
 {
@@ -9273,7 +9282,7 @@ w_metadata dotnet40 dlls \
     media="download" \
     conflicts="dotnet20sdk" \
     file1="dotNetFx40_Full_x86_x64.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/ngen.exe"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/ngen.exe"
 
 load_dotnet40()
 {
@@ -9387,7 +9396,7 @@ w_metadata dotnet45 dlls \
     media="download" \
     conflicts="dotnet20sdk" \
     file1="dotnetfx45_full_x86_x64.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/Microsoft.Windows.ApplicationServer.Applications.45.man"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/Microsoft.Windows.ApplicationServer.Applications.45.man"
 
 load_dotnet45()
 {
@@ -9453,7 +9462,7 @@ w_metadata dotnet452 dlls \
     media="download" \
     conflicts="dotnet20sdk dotnet46 dotnet462" \
     file1="NDP452-KB2901907-x86-x64-AllOS-ENU.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/Microsoft.Windows.ApplicationServer.Applications.45.man"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/v4.0.30319/Microsoft.Windows.ApplicationServer.Applications.45.man"
 
 load_dotnet452()
 {
@@ -9512,7 +9521,7 @@ w_metadata dotnet46 dlls \
     media="download" \
     file1="NDP46-KB3045557-x86-x64-AllOS-ENU.exe" \
     conflicts="dotnet20sdk" \
-    installed_file1="${W_WINDIR_WIN}/Migration/WTR/netfx45_upgradecleanup.inf"
+    installed_file1="\${W_WINDIR_WIN}/Migration/WTR/netfx45_upgradecleanup.inf"
 
 load_dotnet46()
 {
@@ -9561,7 +9570,7 @@ w_metadata dotnet461 dlls \
     media="download" \
     file1="NDP461-KB3102436-x86-x64-AllOS-ENU.exe" \
     conflicts="dotnet20sdk" \
-    installed_file1="${W_WINDIR_WIN}/dotnet461.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet461.installed.workaround"
 
 load_dotnet461()
 {
@@ -9612,7 +9621,7 @@ w_metadata dotnet462 dlls \
     year="2016" \
     media="download" \
     conflicts="dotnet20sdk" \
-    installed_file1="${W_WINDIR_WIN}/dotnet462.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet462.installed.workaround"
 
 load_dotnet462()
 {
@@ -9666,7 +9675,7 @@ w_metadata dotnet471 dlls \
     media="download" \
     file1="NDP471-KB4033342-x86-x64-AllOS-ENU.exe" \
     conflicts="dotnet20sdk dotnet30sp1" \
-    installed_file1="${W_WINDIR_WIN}/dotnet471.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet471.installed.workaround"
 
 load_dotnet471()
 {
@@ -9717,7 +9726,7 @@ w_metadata dotnet472 dlls \
     year="2018" \
     media="download" \
     conflicts="dotnet20sdk" \
-    installed_file1="${W_WINDIR_WIN}/dotnet472.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet472.installed.workaround"
 
 load_dotnet472()
 {
@@ -9769,7 +9778,7 @@ w_metadata dotnet48 dlls \
     media="download" \
     file1="ndp48-x86-x64-allos-enu.exe" \
     conflicts="dotnet20sdk" \
-    installed_file1="${W_WINDIR_WIN}/dotnet48.installed.workaround"
+    installed_file1="\${W_WINDIR_WIN}/dotnet48.installed.workaround"
 
 load_dotnet48()
 {
@@ -9820,7 +9829,7 @@ w_metadata dotnetcore2 dlls \
     year="2020" \
     media="download" \
     file1="dotnet-runtime-2.1.17-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetcore2()
 {
@@ -9845,7 +9854,7 @@ w_metadata dotnetcore3 dlls \
     year="2020" \
     media="download" \
     file1="dotnet-runtime-3.1.10-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetcore3()
 {
@@ -9870,7 +9879,7 @@ w_metadata dotnetcoredesktop3 dlls \
     year="2020" \
     media="download" \
     file1="windowsdesktop-runtime-3.1.10-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetcoredesktop3()
 {
@@ -9895,7 +9904,7 @@ w_metadata dotnet6 dlls \
     year="2023" \
     media="download" \
     file1="dotnet-runtime-6.0.36-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnet6()
 {
@@ -9920,7 +9929,7 @@ w_metadata dotnetdesktop6 dlls \
     year="2023" \
     media="download" \
     file1="windowsdesktop-runtime-6.0.36-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetdesktop6()
 {
@@ -9945,7 +9954,7 @@ w_metadata dotnet7 dlls \
     year="2023" \
     media="download" \
     file1="dotnet-runtime-7.0.20-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnet7()
 {
@@ -9970,7 +9979,7 @@ w_metadata dotnetdesktop7 dlls \
     year="2023" \
     media="download" \
     file1="windowsdesktop-runtime-7.0.20-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetdesktop7()
 {
@@ -9995,7 +10004,7 @@ w_metadata dotnet8 dlls \
     year="2024" \
     media="download" \
     file1="dotnet-runtime-8.0.12-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnet8()
 {
@@ -10020,7 +10029,7 @@ w_metadata dotnetdesktop8 dlls \
     year="2024" \
     media="download" \
     file1="windowsdesktop-runtime-8.0.12-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetdesktop8()
 {
@@ -10045,7 +10054,7 @@ w_metadata dotnet9 dlls \
     year="2026" \
     media="download" \
     file1="dotnet-runtime-9.0.14-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnet9()
 {
@@ -10070,7 +10079,7 @@ w_metadata dotnetdesktop9 dlls \
     year="2024" \
     media="download" \
     file1="windowsdesktop-runtime-9.0.7-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetdesktop9()
 {
@@ -10095,7 +10104,7 @@ w_metadata dotnet10 dlls \
     year="2025" \
     media="download" \
     file1="dotnet-runtime-10.0.0-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnet10()
 {
@@ -10120,7 +10129,7 @@ w_metadata dotnetdesktop10 dlls \
     year="2025" \
     media="download" \
     file1="windowsdesktop-runtime-10.0.0-win-x86.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
+    installed_file1="\${W_PROGRAMS_WIN}/dotnet/dotnet.exe"
 
 load_dotnetdesktop10()
 {
@@ -10145,7 +10154,7 @@ w_metadata dotnet_verifier dlls \
     year="2016" \
     media="download" \
     file1="netfx_setupverifier_new.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/netfx_setupverifier.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/netfx_setupverifier.exe"
 
 load_dotnet_verifier()
 {
@@ -10170,7 +10179,7 @@ w_metadata dx8vb dlls \
     year="2001" \
     media="download" \
     file1="DX81NTger.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dx8vb.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dx8vb.dll"
 
 load_dx8vb()
 {
@@ -10191,7 +10200,7 @@ w_metadata dxdiagn dlls \
     media="download" \
     conflicts="dxdiagn_feb2010" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dxdiagn.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dxdiagn.dll"
 
 load_dxdiagn()
 {
@@ -10216,7 +10225,7 @@ w_metadata dxdiagn_feb2010 dlls \
     media="download" \
     conflicts="dxdiagn" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dxdiagn.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dxdiagn.dll"
 
 load_dxdiagn_feb2010()
 {
@@ -10238,8 +10247,8 @@ w_metadata dsoal dlls \
     media="download" \
     conflicts="dsound" \
     file1="DSOAL.7z" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dsoal-aldrv.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/dsound.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dsoal-aldrv.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/dsound.dll"
 
 load_dsoal()
 {
@@ -10267,7 +10276,7 @@ w_metadata dsound dlls \
     media="download" \
     conflicts="dsoal" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dsound.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dsound.dll"
 
 load_dsound()
 {
@@ -10289,7 +10298,7 @@ w_metadata esent dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/esent.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/esent.dll"
 
 load_esent()
 {
@@ -10345,7 +10354,7 @@ w_metadata faudio1901 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.01.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1901()
 {
@@ -10361,7 +10370,7 @@ w_metadata faudio1902 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.02.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1902()
 {
@@ -10377,7 +10386,7 @@ w_metadata faudio1903 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.03.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1903()
 {
@@ -10393,7 +10402,7 @@ w_metadata faudio1904 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.04.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1904()
 {
@@ -10409,7 +10418,7 @@ w_metadata faudio1905 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.05.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1905()
 {
@@ -10425,7 +10434,7 @@ w_metadata faudio1906 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.06.tar.xz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/FAudio.dll"
 
 load_faudio1906()
 {
@@ -10441,7 +10450,7 @@ w_metadata faudio190607 dlls \
     year="2019" \
     media="download" \
     file1="faudio-19.06.07.tar.xz" \
-    installed_file1="${W_SYSTEM64_DLLS_WIN64}/FAudio.dll"
+    installed_file1="\${W_SYSTEM64_DLLS_WIN64}/FAudio.dll"
 
 load_faudio190607()
 {
@@ -10458,7 +10467,7 @@ w_metadata faudio dlls \
     publisher="Kron4ek" \
     year="2019" \
     media="download" \
-    installed_file1="${W_SYSTEM64_DLLS_WIN64}/FAudio.dll"
+    installed_file1="\${W_SYSTEM64_DLLS_WIN64}/FAudio.dll"
 
 load_faudio()
 {
@@ -10478,7 +10487,7 @@ w_metadata filever dlls \
     publisher="Microsoft" \
     year="20??" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/filever.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/filever.exe"
 
 load_filever()
 {
@@ -10516,8 +10525,8 @@ w_metadata galliumnine02 dlls \
     year="2019" \
     media="download" \
     file1="gallium-nine-standalone-v0.2.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine02()
@@ -10536,8 +10545,8 @@ w_metadata galliumnine03 dlls \
     year="2019" \
     media="download" \
     file1="gallium-nine-standalone-v0.3.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine03()
@@ -10556,8 +10565,8 @@ w_metadata galliumnine04 dlls \
     year="2019" \
     media="download" \
     file1="gallium-nine-standalone-v0.4.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine04()
@@ -10576,8 +10585,8 @@ w_metadata galliumnine05 dlls \
     year="2019" \
     media="download" \
     file1="gallium-nine-standalone-v0.5.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine05()
@@ -10595,8 +10604,8 @@ w_metadata galliumnine06 dlls \
     year="2020" \
     media="download" \
     file1="gallium-nine-standalone-v0.6.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine06()
@@ -10613,8 +10622,8 @@ w_metadata galliumnine07 dlls \
     year="2020" \
     media="download" \
     file1="gallium-nine-standalone-v0.7.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine07()
@@ -10631,8 +10640,8 @@ w_metadata galliumnine08 dlls \
     year="2021" \
     media="download" \
     file1="gallium-nine-standalone-v0.8.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine08()
@@ -10649,8 +10658,8 @@ w_metadata galliumnine09 dlls \
     year="2023" \
     media="download" \
     file1="gallium-nine-standalone-v0.9.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine09()
@@ -10668,8 +10677,8 @@ w_metadata galliumnine010 dlls \
     year="2024" \
     media="download" \
     file1="gallium-nine-standalone-v0.10.tar.gz" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 
@@ -10688,8 +10697,8 @@ w_metadata galliumnine dlls \
     publisher="Gallium Nine Team" \
     year="2024" \
     media="download" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/d3d9-nine.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/ninewinecfg.exe" \
     homepage="https://github.com/iXit/wine-nine-standalone"
 
 load_galliumnine()
@@ -10714,7 +10723,7 @@ w_metadata gdiplus dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/gdiplus.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/gdiplus.dll"
 
 load_gdiplus()
 {
@@ -10739,7 +10748,7 @@ w_metadata gdiplus_winxp dlls \
     year="2009" \
     media="manual_download" \
     file1="WindowsXP-KB975337-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/gdiplus.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/gdiplus.dll"
 
 load_gdiplus_winxp()
 {
@@ -10761,7 +10770,7 @@ w_metadata glidewrapper dlls \
     year="2005" \
     media="download" \
     file1="GlideWrapper084c.exe" \
-    installed_file1="${W_WINDIR_WIN}/glide3x.dll"
+    installed_file1="\${W_WINDIR_WIN}/glide3x.dll"
 
 load_glidewrapper()
 {
@@ -10798,7 +10807,7 @@ w_metadata gfw dlls \
     year="2008" \
     media="download" \
     file1="gfwlivesetupmin.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/xlive.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/xlive.dll"
 
 load_gfw()
 {
@@ -10841,7 +10850,7 @@ w_metadata gmdls dlls \
     year="1999" \
     media="download" \
     file1="../directx9/directx_apr2006_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/drivers/gm.dls"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/drivers/gm.dls"
 
 load_gmdls()
 {
@@ -10886,7 +10895,7 @@ w_metadata dirac dlls \
     year="2009" \
     media="download" \
     file1="DiracDirectShowFilter-1.0.2.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Dirac/DiracDecoder.dll"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Dirac/DiracDecoder.dll"
 
 load_dirac()
 {
@@ -10930,7 +10939,7 @@ w_metadata ffdshow dlls \
     year="2010" \
     media="download" \
     file1="ffdshow_beta7_rev3154_20091209.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/ffdshow/ff_liba52.dll" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/ffdshow/ff_liba52.dll" \
     homepage="https://ffdshow-tryout.sourceforge.io/"
 
 load_ffdshow()
@@ -10948,7 +10957,7 @@ w_metadata hid dlls \
     year="2003" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/hid.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/hid.dll"
 
 load_hid()
 {
@@ -10966,7 +10975,7 @@ w_metadata icodecs dlls \
     year="1998" \
     media="download" \
     file1="codinstl.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/ir50_32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/ir50_32.dll"
 
 load_icodecs()
 {
@@ -11084,7 +11093,7 @@ w_metadata iertutil dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/iertutil.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/iertutil.dll"
 
 load_iertutil()
 {
@@ -11107,7 +11116,7 @@ w_metadata itircl dlls \
     year="1999" \
     media="download" \
     file1="../hhw/htmlhelp.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/itircl.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/itircl.dll"
 
 load_itircl()
 {
@@ -11128,7 +11137,7 @@ w_metadata itss dlls \
     year="1999" \
     media="download" \
     file1="../hhw/htmlhelp.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/itss.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/itss.dll"
 
 load_itss()
 {
@@ -11149,7 +11158,7 @@ w_metadata cinepak dlls \
     year="1995" \
     media="download" \
     file1="cvid32.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/iccvid.dll" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/iccvid.dll" \
     homepage="http://www.probo.com/cinepak.php"
 
 load_cinepak()
@@ -11176,7 +11185,7 @@ w_metadata jet40 dlls \
     year="2003" \
     media="download" \
     file1="jet40sp8_9xnt.exe" \
-    installed_file1="${W_COMMONFILES_WIN}/Microsoft Shared/dao/dao360.dll"
+    installed_file1="\${W_COMMONFILES_WIN}/Microsoft Shared/dao/dao360.dll"
 
 load_jet40()
 {
@@ -11208,7 +11217,7 @@ w_metadata ie8_kb2936068 dlls \
     year="2014" \
     media="download" \
     file1="IE8-WindowsXP-KB2936068-x86-ENU.exe" \
-    installed_file1="${W_WINDIR_WIN}/KB2936068-IE8.log"
+    installed_file1="\${W_WINDIR_WIN}/KB2936068-IE8.log"
 
 load_ie8_kb2936068()
 {
@@ -11276,7 +11285,7 @@ w_metadata l3codecx dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/l3codecx.ax"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/l3codecx.ax"
 
 load_l3codecx()
 {
@@ -11297,7 +11306,7 @@ w_metadata lavfilters dlls \
     media="download" \
     conflicts="lavfilters702" \
     file1="LAVFilters-0.74.1-Installer.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/LAV Filters/x86/avfilter-lav-7.dll" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/LAV Filters/x86/avfilter-lav-7.dll" \
     homepage="https://github.com/Nevcairiel/LAVFilters"
 
 load_lavfilters()
@@ -11316,7 +11325,7 @@ w_metadata lavfilters702 dlls \
     media="download" \
     conflicts="lavfilters" \
     file1="LAVFilters-0.70.2-Installer.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/LAV Filters/x86/avfilter-lav-6.dll" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/LAV Filters/x86/avfilter-lav-6.dll" \
     homepage="https://github.com/Nevcairiel/LAVFilters"
 
 load_lavfilters702()
@@ -11338,7 +11347,7 @@ w_metadata mdac27 dlls \
     year="2006" \
     media="download" \
     file1="MDAC_TYP.EXE" \
-    installed_file1="${W_COMMONFILES_X86_WIN}/System/ADO/msado26.tlb"
+    installed_file1="\${W_COMMONFILES_X86_WIN}/System/ADO/msado26.tlb"
 
 load_mdac27()
 {
@@ -11366,7 +11375,7 @@ w_metadata mdac28 dlls \
     year="2005" \
     media="download" \
     file1="MDAC_TYP.EXE" \
-    installed_file1="${W_COMMONFILES_X86_WIN}/System/ADO/msado27.tlb"
+    installed_file1="\${W_COMMONFILES_X86_WIN}/System/ADO/msado27.tlb"
 
 load_mdac28()
 {
@@ -11468,7 +11477,7 @@ w_metadata mf dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mf.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mf.dll"
 
 load_mf()
 {
@@ -11491,7 +11500,7 @@ w_metadata mfc40 dlls \
     year="1999" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc40.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc40.dll"
 
 load_mfc40()
 {
@@ -11512,7 +11521,7 @@ w_metadata mfc70 dlls \
     year="2006" \
     media="download" \
     file1="VS7.0sp1-KB924642-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc70.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc70.dll"
 
 load_mfc70()
 {
@@ -11532,9 +11541,9 @@ w_metadata msaa dlls \
     year="2003" \
     media="download" \
     file1="MSAA20_RDK.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/oleacc.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/oleaccrc.dll" \
-    installed_file3="${W_SYSTEM32_DLLS_WIN}/msaatext.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/oleacc.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/oleaccrc.dll" \
+    installed_file3="\${W_SYSTEM32_DLLS_WIN}/msaatext.dll"
 
 load_msaa()
 {
@@ -11554,7 +11563,7 @@ w_metadata msacm32 dlls \
     year="2003" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msacm32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msacm32.dll"
 
 load_msacm32()
 {
@@ -11571,7 +11580,7 @@ w_metadata msasn1 dlls \
     year="2003" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msasn1.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msasn1.dll"
 
 load_msasn1()
 {
@@ -11587,7 +11596,7 @@ w_metadata msctf dlls \
     year="2003" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msctf.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msctf.dll"
 
 load_msctf()
 {
@@ -11604,7 +11613,7 @@ w_metadata msdelta dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msdelta.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msdelta.dll"
 
 load_msdelta()
 {
@@ -11627,7 +11636,7 @@ w_metadata msdxmocx dlls \
     year="1999" \
     media="download" \
     file1="mpfull.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msdxm.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msdxm.ocx"
 
 load_msdxmocx()
 {
@@ -11657,7 +11666,7 @@ w_metadata msflxgrd dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msflxgrd.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msflxgrd.ocx"
 
 load_msflxgrd()
 {
@@ -11674,7 +11683,7 @@ w_metadata mshflxgd dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mshflxgd.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mshflxgd.ocx"
 
 load_mshflxgd()
 {
@@ -11691,7 +11700,7 @@ w_metadata mspatcha dlls \
     year="2004" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_exe1="${W_SYSTEM32_DLLS_WIN}/mspatcha.dll"
+    installed_exe1="\${W_SYSTEM32_DLLS_WIN}/mspatcha.dll"
 
 load_mspatcha()
 {
@@ -11709,7 +11718,7 @@ w_metadata msscript dlls \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msscript.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msscript.ocx"
 
 load_msscript()
 {
@@ -11726,8 +11735,8 @@ w_metadata msls31 dlls \
     year="2001" \
     media="download" \
     file1="IE8-WindowsServer2003-x64-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msls31.dll" \
-    installed_file2="${W_SYSTEM64_DLLS_WIN64}/msls31.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msls31.dll" \
+    installed_file2="\${W_SYSTEM64_DLLS_WIN64}/msls31.dll"
 
 load_msls31()
 {
@@ -11752,7 +11761,7 @@ w_metadata msls31_nt4 dlls \
     year="2001" \
     media="download" \
     file1="InstMsiW.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msls31.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msls31.dll"
 
 load_msls31_nt4()
 {
@@ -11773,7 +11782,7 @@ w_metadata msmask dlls \
     year="2009" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msmask32.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msmask32.ocx"
 
 load_msmask()
 {
@@ -11790,7 +11799,7 @@ w_metadata msftedit dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msftedit.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msftedit.dll"
 
 load_msftedit()
 {
@@ -11813,7 +11822,7 @@ w_metadata msvcrt40 dlls \
     year="2011" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msvcrt40.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msvcrt40.dll"
 
 load_msvcrt40()
 {
@@ -11831,7 +11840,7 @@ w_metadata msxml3 dlls \
     year="2005" \
     media="download" \
     file1="msxml3.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msxml3.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msxml3.dll"
 
 load_msxml3()
 {
@@ -11876,7 +11885,7 @@ w_metadata msxml4 dlls \
     year="2009" \
     media="download" \
     file1="msxml.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msxml4.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msxml4.dll"
 
 load_msxml4()
 {
@@ -11899,7 +11908,7 @@ w_metadata msxml6 dlls \
     year="2014" \
     media="download" \
     file1="msxml6-KB2957482-enu-amd64.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msxml6.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msxml6.dll"
 
 load_msxml6()
 {
@@ -11930,7 +11939,7 @@ w_metadata nuget dlls \
     year="2013" \
     media="download" \
     file1="nuget.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/nuget.exe" \
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/nuget.exe" \
     homepage="https://nuget.org"
 
 load_nuget()
@@ -11950,7 +11959,7 @@ w_metadata ogg dlls \
     year="2011" \
     media="download" \
     file1="opencodecs_0.85.17777.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Xiph.Org/Open Codecs/AxPlayer.dll" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Xiph.Org/Open Codecs/AxPlayer.dll" \
     homepage="https://xiph.org/dshow"
 
 load_ogg()
@@ -11969,7 +11978,7 @@ w_metadata ole32 dlls \
     year="2015" \
     media="download" \
     file1="windowsserver2003-kb3072633-x64-enu_e3bee4ea9cab584b77067f26e4aeed5428436327.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/ole32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/ole32.dll"
 
 load_ole32()
 {
@@ -11994,7 +12003,7 @@ w_metadata oleaut32 dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/oleaut32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/oleaut32.dll"
 
 load_oleaut32()
 {
@@ -12017,7 +12026,7 @@ w_metadata openal dlls \
     year="2023" \
     media="download" \
     file1="oalinst.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/OpenAL32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/OpenAL32.dll"
 
 load_openal()
 {
@@ -12172,7 +12181,7 @@ w_metadata pdh dlls \
     media="download" \
     conflicts="pdh_nt4" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/pdh.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/pdh.dll"
 
 load_pdh()
 {
@@ -12196,7 +12205,7 @@ w_metadata pdh_nt4 dlls \
     media="download" \
     conflicts="pdh" \
     file1="nt4pdhdll.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/pdh.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/pdh.dll"
 
 load_pdh_nt4()
 {
@@ -12220,7 +12229,7 @@ w_metadata peverify dlls \
     year="2006" \
     media="download" \
     file1="../dotnet20sdk/setup.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/peverify.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/peverify.exe"
 
 load_peverify()
 {
@@ -12268,7 +12277,7 @@ w_metadata pngfilt dlls \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/pngfilt.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/pngfilt.dll"
 
 load_pngfilt()
 {
@@ -12376,7 +12385,7 @@ w_metadata prntvpt dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/prntvpt.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/prntvpt.dll"
 
 load_prntvpt()
 {
@@ -12472,7 +12481,7 @@ w_metadata qasf dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/qasf.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/qasf.dll"
 
 load_qasf()
 {
@@ -12497,7 +12506,7 @@ w_metadata qcap dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/qcap.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/qcap.dll"
 
 load_qcap()
 {
@@ -12521,7 +12530,7 @@ w_metadata qdvd dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/qdvd.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/qdvd.dll"
 
 load_qdvd()
 {
@@ -12545,7 +12554,7 @@ w_metadata qedit dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/qedit.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/qedit.dll"
 
 load_qedit()
 {
@@ -12570,7 +12579,7 @@ w_metadata quartz dlls \
     media="download" \
     conflicts="devenum quartz_feb2010" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/quartz.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/quartz.dll"
 
 load_quartz()
 {
@@ -12595,7 +12604,7 @@ w_metadata quartz_feb2010 dlls \
     media="download" \
     conflicts="quartz" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/quartz.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/quartz.dll"
 
 load_quartz_feb2010()
 {
@@ -12616,7 +12625,7 @@ w_metadata quicktime72 dlls \
     year="2010" \
     media="download" \
     file1="QuickTimeInstaller.exe" \
-    installed_file1="${W_WINDIR_WIN}/Installer/{95A890AA-B3B1-44B6-9C18-A8F7AB3EE7FC}/QTPlayer.ico"
+    installed_file1="\${W_WINDIR_WIN}/Installer/{95A890AA-B3B1-44B6-9C18-A8F7AB3EE7FC}/QTPlayer.ico"
 
 load_quicktime72()
 {
@@ -12658,7 +12667,7 @@ w_metadata quicktime76 dlls \
     year="2010" \
     media="download" \
     file1="QuickTimeInstaller.exe" \
-    installed_file1="${W_WINDIR_WIN}/Installer/{57752979-A1C9-4C02-856B-FBB27AC4E02C}/QTPlayer.ico"
+    installed_file1="\${W_WINDIR_WIN}/Installer/{57752979-A1C9-4C02-856B-FBB27AC4E02C}/QTPlayer.ico"
 
 load_quicktime76()
 {
@@ -12699,7 +12708,7 @@ w_metadata riched20 dlls \
     year="2004" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/riched20.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/riched20.dll"
 
 load_riched20()
 {
@@ -12723,8 +12732,8 @@ w_metadata riched30 dlls \
     year="2001" \
     media="download" \
     file1="InstMsiA.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/riched20.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/msls31.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/riched20.dll" \
+    installed_file2="\${W_SYSTEM32_DLLS_WIN}/msls31.dll"
 
 load_riched30()
 {
@@ -12756,7 +12765,7 @@ w_metadata richtx32 dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/richtx32.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/richtx32.ocx"
 
 load_richtx32()
 {
@@ -12773,7 +12782,7 @@ w_metadata sapi dlls \
     media="download" \
     conflicts="speechsdk" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/sapi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/sapi.dll"
 
 load_sapi()
 {
@@ -12804,7 +12813,7 @@ w_metadata sdl dlls \
     year="2012" \
     media="download" \
     file1="SDL-1.2.15-win32.zip" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/SDL.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/SDL.dll"
 
 load_sdl()
 {
@@ -12821,7 +12830,7 @@ w_metadata secur32 dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/secur32.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/secur32.dll"
 
 load_secur32()
 {
@@ -12846,7 +12855,7 @@ w_metadata setupapi dlls \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/setupapi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/setupapi.dll"
 
 load_setupapi()
 {
@@ -12864,7 +12873,7 @@ w_metadata shockwave dlls \
     year="2018" \
     media="download" \
     file1="sw_lic_full_installer.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/Adobe/Shockwave 12/shockwave_Projector_Loader.dcr"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/Adobe/Shockwave 12/shockwave_Projector_Loader.dcr"
 
 load_shockwave() {
     # 2017/03/12: 39715a84b1d85347066fbf89a3af9f5e612b59402093b055cd423bd30a7f637d
@@ -12892,7 +12901,7 @@ w_metadata speechsdk dlls \
     media="download" \
     conflicts="sapi" \
     file1="SpeechSDK51.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft Speech SDK 5.1/Bin/SAPI51SampleApp.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft Speech SDK 5.1/Bin/SAPI51SampleApp.exe"
 
 load_speechsdk()
 {
@@ -12935,7 +12944,7 @@ w_metadata tabctl32 dlls \
     year="2012" \
     media="download" \
     file1="../vb6sp6/VB60SP6-KB2708437-x86-ENU.msi" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/tabctl32.ocx"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/tabctl32.ocx"
 
 load_tabctl32()
 {
@@ -12952,7 +12961,7 @@ w_metadata uiribbon dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/uiribbon.dll|${W_SYSTEM32_DLLS_WIN}/uiribbonres.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/uiribbon.dll|\${W_SYSTEM32_DLLS_WIN}/uiribbonres.dll"
 
 load_uiribbon()
 {
@@ -12979,7 +12988,7 @@ w_metadata updspapi dlls \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/updspapi.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/updspapi.dll"
 
 load_updspapi()
 {
@@ -12997,7 +13006,7 @@ w_metadata urlmon dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/urlmon.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/urlmon.dll"
 
 load_urlmon()
 {
@@ -13022,7 +13031,7 @@ w_metadata usp10 dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/usp10.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/usp10.dll"
 
 load_usp10()
 {
@@ -13045,7 +13054,7 @@ w_metadata vb2run dlls \
     year="1993" \
     media="download" \
     file1="VBRUN200.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/VBRUN200.DLL"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/VBRUN200.DLL"
 
 load_vb2run()
 {
@@ -13067,7 +13076,7 @@ w_metadata vb3run dlls \
     year="1998" \
     media="download" \
     file1="vb3run.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/Vbrun300.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/Vbrun300.dll"
 
 load_vb3run()
 {
@@ -13085,7 +13094,7 @@ w_metadata vb4run dlls \
     year="1998" \
     media="download" \
     file1="vb4run.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/Vb40032.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/Vb40032.dll"
 
 load_vb4run()
 {
@@ -13104,7 +13113,7 @@ w_metadata vb5run dlls \
     year="2001" \
     media="download" \
     file1="msvbvm50.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msvbvm50.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msvbvm50.dll"
 
 load_vb5run()
 {
@@ -13123,7 +13132,7 @@ w_metadata vb6run dlls \
     year="2008" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msvbvm60.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msvbvm60.dll"
 
 load_vb6run()
 {
@@ -13151,7 +13160,7 @@ w_metadata vcrun6 dlls \
     year="2000" \
     media="download" \
     file1="VC6RedistSetup_deu.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc42.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc42.dll"
 
 load_vcrun6()
 {
@@ -13176,7 +13185,7 @@ w_metadata mfc42 dlls \
     year="2000" \
     media="download" \
     file1="../vcrun6/VC6RedistSetup_deu.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc42u.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc42u.dll"
 
 load_mfc42()
 {
@@ -13191,7 +13200,7 @@ w_metadata msvcirt dlls \
     year="2000" \
     media="download" \
     file1="../vcrun6/VC6RedistSetup_deu.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msvcirt.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msvcirt.dll"
 
 load_msvcirt()
 {
@@ -13212,7 +13221,7 @@ w_metadata vcrun6sp6 dlls \
     year="2004" \
     media="download" \
     file1="VS6SP6.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc42.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc42.dll"
 
 load_vcrun6sp6()
 {
@@ -13238,7 +13247,7 @@ w_metadata vcrun2003 dlls \
     year="2003" \
     media="download" \
     file1="BZEditW32_1.6.5.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/msvcp71.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/msvcp71.dll"
 
 load_vcrun2003()
 {
@@ -13255,7 +13264,7 @@ w_metadata mfc71 dlls \
     year="2003" \
     media="download" \
     file1="BZEditW32_1.6.5.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc71.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc71.dll"
 
 load_mfc71()
 {
@@ -13279,7 +13288,7 @@ w_metadata vcrun2005 dlls \
     year="2011" \
     media="download" \
     file1="vcredist_x86.EXE" \
-    installed_file1="${W_WINDIR_WIN}/winsxs/x86_Microsoft.VC80.MFC_1fc8b3b9a1e18e3b_8.0.50727.6195_x-ww_150c9e8b/mfc80.dll|${W_WINDIR_WIN}/winsxs/x86_microsoft.vc80.mfc_1fc8b3b9a1e18e3b_8.0.50727.6195_none_deadbeef/mfc80.dll"
+    installed_file1="\${W_WINDIR_WIN}/winsxs/x86_Microsoft.VC80.MFC_1fc8b3b9a1e18e3b_8.0.50727.6195_x-ww_150c9e8b/mfc80.dll|\${W_WINDIR_WIN}/winsxs/x86_microsoft.vc80.mfc_1fc8b3b9a1e18e3b_8.0.50727.6195_none_deadbeef/mfc80.dll"
 
 load_vcrun2005()
 {
@@ -13316,7 +13325,7 @@ w_metadata mfc80 dlls \
     year="2011" \
     media="download" \
     file1="../vcrun2005/vcredist_x86.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc80.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc80.dll"
 
 load_mfc80()
 {
@@ -13351,7 +13360,7 @@ w_metadata vcrun2008 dlls \
     year="2011" \
     media="download" \
     file1="vcredist_x86.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Common Files/Microsoft Shared/VC/msdia90.dll"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Common Files/Microsoft Shared/VC/msdia90.dll"
 
 load_vcrun2008()
 {
@@ -13391,7 +13400,7 @@ w_metadata mfc90 dlls \
     year="2011" \
     media="download" \
     file1="../vcrun2008/vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc90.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc90.dll"
 
 load_mfc90()
 {
@@ -13426,7 +13435,7 @@ w_metadata vcrun2010 dlls \
     year="2010" \
     media="download" \
     file1="vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc100.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc100.dll"
 
 load_vcrun2010()
 {
@@ -13457,7 +13466,7 @@ w_metadata mfc100 dlls \
     year="2010" \
     media="download" \
     file1="../vcrun2010/vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc100u.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc100u.dll"
 
 load_mfc100()
 {
@@ -13492,7 +13501,7 @@ w_metadata vcrun2012 dlls \
     year="2012" \
     media="download" \
     file1="vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc110.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc110.dll"
 
 load_vcrun2012()
 {
@@ -13519,7 +13528,7 @@ w_metadata mfc110 dlls \
     year="2012" \
     media="download" \
     file1="../vcrun2012/vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc110u.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc110u.dll"
 
 load_mfc110()
 {
@@ -13554,7 +13563,7 @@ w_metadata vcrun2013 dlls \
     year="2013" \
     media="download" \
     file1="vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc120.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc120.dll"
 
 load_vcrun2013()
 {
@@ -13586,7 +13595,7 @@ w_metadata mfc120 dlls \
     year="2013" \
     media="download" \
     file1="../vcrun2013/vcredist_x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc120u.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc120u.dll"
 
 load_mfc120()
 {
@@ -13622,7 +13631,7 @@ w_metadata vcrun2015 dlls \
     media="download" \
     conflicts="vcrun2017 vcrun2019 ucrtbase2019 vcrun2022 vcrun2026" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
 
 load_vcrun2015()
 {
@@ -13662,7 +13671,7 @@ w_metadata mfc140 dlls \
     year="2015" \
     media="download" \
     file1="../vcrun2015/vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc140u.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc140u.dll"
 
 load_mfc140()
 {
@@ -13698,7 +13707,7 @@ w_metadata vcrun2017 dlls \
     media="download" \
     conflicts="vcrun2015 vcrun2019 ucrtbase2019 vcrun2022 vcrun2026" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
 
 load_vcrun2017()
 {
@@ -13750,7 +13759,7 @@ w_metadata vcrun2019 dlls \
     media="download" \
     conflicts="vcrun2015 vcrun2017 vcrun2022 vcrun2026" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/mfc140.dll"
 
 load_vcrun2019()
 {
@@ -13832,7 +13841,7 @@ w_metadata ucrtbase2019 dlls \
     media="download" \
     conflicts="vcrun2015 vcrun2017" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/ucrtbase.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/ucrtbase.dll"
 
 load_ucrtbase2019()
 {
@@ -13864,7 +13873,7 @@ w_metadata vcrun2022 dlls \
     media="download" \
     conflicts="vcrun2015 vcrun2017 vcrun2019 vcrun2026" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/vcruntime140.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/vcruntime140.dll"
 
 load_vcrun2022()
 {
@@ -13931,7 +13940,7 @@ w_metadata vcrun2026 dlls \
     media="download" \
     conflicts="vcrun2015 vcrun2017 vcrun2019 vcrun2022" \
     file1="vc_redist.x86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/vcruntime140.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/vcruntime140.dll"
 
 load_vcrun2026()
 {
@@ -13980,7 +13989,7 @@ w_metadata vjrun20 dlls \
     year="2007" \
     media="download" \
     file1="vjredist.exe" \
-    installed_file1="${W_WINDIR_WIN}/Microsoft.NET/Framework/VJSharp/VJSharpSxS10.dll"
+    installed_file1="\${W_WINDIR_WIN}/Microsoft.NET/Framework/VJSharp/VJSharpSxS10.dll"
 
 load_vjrun20()
 {
@@ -14031,7 +14040,7 @@ w_metadata webio dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/webio.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/webio.dll"
 
 load_webio()
 {
@@ -14054,7 +14063,7 @@ w_metadata webview2 dlls \
     year="2020" \
     media="download" \
     file1="MicrosoftEdgeWebview2Setup.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft/EdgeUpdate/MicrosoftEdgeUpdate.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft/EdgeUpdate/MicrosoftEdgeUpdate.exe"
 
 load_webview2()
 {
@@ -14097,7 +14106,7 @@ w_metadata windowscodecs dlls \
     year="2006" \
     media="download" \
     file1="wic_x86_enu.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/WindowsCodecs.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/WindowsCodecs.dll"
 
 load_windowscodecs()
 {
@@ -14151,7 +14160,7 @@ w_metadata winhttp dlls \
     year="2005" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/winhttp.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/winhttp.dll"
 
 load_winhttp()
 {
@@ -14172,7 +14181,7 @@ w_metadata wininet dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/wininet.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/wininet.dll"
 
 load_wininet()
 {
@@ -14197,7 +14206,7 @@ w_metadata wininet_win2k dlls \
     year="2008" \
     media="download" \
     file1="../win2ksp4/W2KSP4_EN.EXE" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/wininet.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/wininet.dll"
 
 load_wininet_win2k()
 {
@@ -14215,7 +14224,7 @@ w_metadata wmi dlls \
     year="2000" \
     media="download" \
     file1="wmi9x.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/wbem/wbemcore.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/wbem/wbemcore.dll"
 
 load_wmi()
 {
@@ -14250,7 +14259,7 @@ w_metadata wmv9vcm dlls \
     year="2013" \
     media="download" \
     file1="WindowsServer2003-WindowsMedia-KB2845142-x86-ENU.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/wmv9vcm.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/wmv9vcm.dll"
 
 load_wmv9vcm()
 {
@@ -14278,7 +14287,7 @@ w_metadata wsh57 dlls \
     year="2007" \
     media="download" \
     file1="scripten.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/scrrun.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/scrrun.dll"
 
 load_wsh57()
 {
@@ -14300,7 +14309,7 @@ w_metadata xact dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/xactengine2_0.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/xactengine2_0.dll"
 
 load_xact()
 {
@@ -14345,7 +14354,7 @@ w_metadata xact_x64 dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_Jun2010_redist.exe" \
-    installed_file1="${W_SYSTEM64_DLLS_WIN64:-does_not_exist}/xactengine2_0.dll"
+    installed_file1="\${W_SYSTEM64_DLLS_WIN64:-does_not_exist}/xactengine2_0.dll"
 
 load_xact_x64()
 {
@@ -14392,7 +14401,7 @@ w_metadata xaudio29 dlls \
     year="2023" \
     media="download" \
     file1="microsoft.xaudio2.redist.1.2.11.nupkg" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/xaudio2_9.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/xaudio2_9.dll"
 
 load_xaudio29()
 {
@@ -14416,7 +14425,7 @@ w_metadata xinput dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/xinput1_1.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/xinput1_1.dll"
 
 load_xinput()
 {
@@ -14448,7 +14457,7 @@ w_metadata xmllite dlls \
     year="2011" \
     media="download" \
     file1="../win7sp1/windows6.1-KB976932-X86.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/xmllite.dll"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/xmllite.dll"
 
 load_xmllite()
 {
@@ -14489,7 +14498,7 @@ w_metadata xna40 dlls \
     year="2010" \
     media="download" \
     file1="xnafx40_redist.msi" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Common Files/Microsoft Shared/XNA/Framework/v4.0/XnaNative.dll"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Common Files/Microsoft Shared/XNA/Framework/v4.0/XnaNative.dll"
 
 load_xna40()
 {
@@ -14512,7 +14521,7 @@ w_metadata xvid dlls \
     year="2019" \
     media="download" \
     file1="Xvid-1.3.7-20191228.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Xvid/xvid.ico"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Xvid/xvid.ico"
 
 load_xvid()
 {
@@ -14535,7 +14544,7 @@ w_metadata baekmuk fonts \
     year="1999" \
     media="download" \
     file1="fonts-baekmuk_2.2.orig.tar.gz" \
-    installed_file1="${W_FONTSDIR_WIN}/batang.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/batang.ttf"
 
 load_baekmuk()
 {
@@ -14576,7 +14585,7 @@ w_metadata calibri fonts \
     year="2007" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/calibri.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/calibri.ttf"
 
 load_calibri()
 {
@@ -14595,7 +14604,7 @@ w_metadata cambria fonts \
     year="2009" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/cambria.ttc"
+    installed_file1="\${W_FONTSDIR_WIN}/cambria.ttc"
 
 load_cambria()
 {
@@ -14614,7 +14623,7 @@ w_metadata candara fonts \
     year="2009" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/candara.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/candara.ttf"
 
 load_candara()
 {
@@ -14633,7 +14642,7 @@ w_metadata consolas fonts \
     year="2011" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/consola.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/consola.ttf"
 
 load_consolas()
 {
@@ -14652,7 +14661,7 @@ w_metadata constantia fonts \
     year="2009" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/constan.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/constan.ttf"
 
 load_constantia()
 {
@@ -14671,7 +14680,7 @@ w_metadata corbel fonts \
     year="2009" \
     media="download" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/corbel.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/corbel.ttf"
 
 load_corbel()
 {
@@ -14691,7 +14700,7 @@ w_metadata meiryo fonts \
     media="download" \
     conflicts="fakejapanese_vlgothic" \
     file1="PowerPointViewer.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/meiryo.ttc"
+    installed_file1="\${W_FONTSDIR_WIN}/meiryo.ttc"
 
 load_meiryo()
 {
@@ -14740,7 +14749,7 @@ w_metadata andale fonts \
     year="2008" \
     media="download" \
     file1="andale32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/andalemo.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/andalemo.ttf"
 
 load_andale()
 {
@@ -14758,7 +14767,7 @@ w_metadata arial fonts \
     year="2008" \
     media="download" \
     file1="arial32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/arial.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/arial.ttf"
 
 load_arial()
 {
@@ -14785,7 +14794,7 @@ w_metadata comicsans fonts \
     year="2008" \
     media="download" \
     file1="comic32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/comic.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/comic.ttf"
 
 load_comicsans()
 {
@@ -14804,7 +14813,7 @@ w_metadata courier fonts \
     year="2008" \
     media="download" \
     file1="courie32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/cour.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/cour.ttf"
 load_courier()
 {
     w_download_to corefonts "https://github.com/pushcx/corefonts/raw/master/courie32.exe" bb511d861655dde879ae552eb86b134d6fae67cb58502e6ff73ec5d9151f3384
@@ -14824,7 +14833,7 @@ w_metadata georgia fonts \
     year="2008" \
     media="download" \
     file1="georgi32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/georgia.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/georgia.ttf"
 load_georgia()
 {
     w_download_to corefonts "https://github.com/pushcx/corefonts/raw/master/georgi32.exe" 2c2c7dcda6606ea5cf08918fb7cd3f3359e9e84338dc690013f20cd42e930301
@@ -14844,7 +14853,7 @@ w_metadata impact fonts \
     year="2008" \
     media="download" \
     file1="impact32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/impact.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/impact.ttf"
 
 load_impact()
 {
@@ -14862,7 +14871,7 @@ w_metadata times fonts \
     year="2008" \
     media="download" \
     file1="times32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/times.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/times.ttf"
 
 load_times()
 {
@@ -14883,7 +14892,7 @@ w_metadata trebuchet fonts \
     year="2008" \
     media="download" \
     file1="trebuchet32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/trebuc.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/trebuc.ttf"
 
 load_trebuchet()
 {
@@ -14904,7 +14913,7 @@ w_metadata verdana fonts \
     year="2008" \
     media="download" \
     file1="verdan32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/verdana.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/verdana.ttf"
 
 load_verdana()
 {
@@ -14925,7 +14934,7 @@ w_metadata webdings fonts \
     year="2008" \
     media="download" \
     file1="webdin32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/webdings.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/webdings.ttf"
 
 load_webdings()
 {
@@ -14943,7 +14952,7 @@ w_metadata corefonts fonts \
     year="2008" \
     media="download" \
     file1="arial32.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/corefonts.installed"
+    installed_file1="\${W_FONTSDIR_WIN}/corefonts.installed"
 
 load_corefonts()
 {
@@ -14974,7 +14983,7 @@ w_metadata droid fonts \
     year="2009" \
     media="download" \
     file1="DroidSans-Bold.ttf" \
-    installed_file1="${W_FONTSDIR_WIN}/droidsans-bold.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/droidsans-bold.ttf"
 
 do_droid() {
     w_download "${_W_droid_url}${1}?raw=true" "$3"  "$1"
@@ -15011,7 +15020,7 @@ w_metadata eufonts fonts \
     year="2008" \
     media="download" \
     file1="EUupdate.EXE" \
-    installed_file1="${W_FONTSDIR_WIN}/trebucbd.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/trebucbd.ttf"
 
 load_eufonts()
 {
@@ -15210,7 +15219,7 @@ w_metadata ipamona fonts \
     year="2008" \
     media="download" \
     file1="opfc-ModuleHP-1.1.1_withIPAMonaFonts-1.0.8.tar.gz" \
-    installed_file1="${W_FONTSDIR_WIN}/ipag-mona.ttf" \
+    installed_file1="\${W_FONTSDIR_WIN}/ipag-mona.ttf" \
     homepage="http://www.geocities.jp/ipa_mona/"
 
 load_ipamona()
@@ -15236,7 +15245,7 @@ w_metadata liberation fonts \
     year="2021" \
     media="download" \
     file1="liberation-fonts-ttf-2.1.5.tar.gz" \
-    installed_file1="${W_FONTSDIR_WIN}/liberationmono-bolditalic.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/liberationmono-bolditalic.ttf"
 
 load_liberation()
 {
@@ -15276,7 +15285,7 @@ w_metadata lucida fonts \
     year="1998" \
     media="download" \
     file1="eurofixi.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/lucon.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/lucon.ttf"
 
 load_lucida()
 {
@@ -15295,7 +15304,7 @@ w_metadata micross fonts \
     year="2004" \
     media="download" \
     file1="../winxpsp3/WindowsXP-KB936929-SP3-x86-ENU.exe" \
-    installed_file1="${W_FONTSDIR_WIN}/micross.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/micross.ttf"
 
 load_micross()
 {
@@ -15312,7 +15321,7 @@ w_metadata opensymbol fonts \
     year="2022" \
     media="download" \
     file1="opens___.ttf" \
-    installed_file1="${W_FONTSDIR_WIN}/opens___.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/opens___.ttf"
 
 load_opensymbol()
 {
@@ -15332,7 +15341,7 @@ w_metadata sourcehansans fonts \
     year="2021" \
     media="download" \
     file1="SourceHanSans.ttc.zip" \
-    installed_file1="${W_FONTSDIR_WIN}/sourcehansans.ttc"
+    installed_file1="\${W_FONTSDIR_WIN}/sourcehansans.ttc"
 
 load_sourcehansans()
 {
@@ -15387,7 +15396,7 @@ w_metadata tahoma fonts \
     year="1999" \
     media="download" \
     file1="IELPKTH.CAB" \
-    installed_file1="${W_FONTSDIR_WIN}/tahoma.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/tahoma.ttf"
 
 load_tahoma()
 {
@@ -15409,7 +15418,7 @@ w_metadata takao fonts \
     year="2010" \
     media="download" \
     file1="takao-fonts-ttf-003.02.01.zip" \
-    installed_file1="${W_FONTSDIR_WIN}/takaogothic.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/takaogothic.ttf"
 
 load_takao()
 {
@@ -15435,7 +15444,7 @@ w_metadata uff fonts \
     year="2010" \
     media="download" \
     file1="ubuntu-font-family-0.83.zip" \
-    installed_file1="${W_FONTSDIR_WIN}/ubuntu-r.ttf" \
+    installed_file1="\${W_FONTSDIR_WIN}/ubuntu-r.ttf" \
     homepage="https://launchpad.net/ubuntu-font-family"
 
 load_uff()
@@ -15470,7 +15479,7 @@ w_metadata vlgothic fonts \
     year="2014" \
     media="download" \
     file1="VLGothic-20141206.tar.xz" \
-    installed_file1="${W_FONTSDIR_WIN}/vl-gothic-regular.ttf" \
+    installed_file1="\${W_FONTSDIR_WIN}/vl-gothic-regular.ttf" \
     homepage="https://ja.osdn.net/projects/vlgothic"
 
 load_vlgothic()
@@ -15493,7 +15502,7 @@ w_metadata wenquanyi fonts \
     year="2009" \
     media="download" \
     file1="wqy-microhei-0.2.0-beta.tar.gz" \
-    installed_file1="${W_FONTSDIR_WIN}/wqy-microhei.ttc"
+    installed_file1="\${W_FONTSDIR_WIN}/wqy-microhei.ttc"
 
 load_wenquanyi()
 {
@@ -15515,7 +15524,7 @@ w_metadata wenquanyizenhei fonts \
     year="2009" \
     media="download" \
     file1="wqy-zenhei-0.8.38-1.tar.gz" \
-    installed_file1="${W_FONTSDIR_WIN}/wqy-zenhei.ttc"
+    installed_file1="\${W_FONTSDIR_WIN}/wqy-zenhei.ttc"
 
 load_wenquanyizenhei()
 {
@@ -15537,7 +15546,7 @@ w_metadata unifont fonts \
     year="2021" \
     media="download" \
     file1="unifont-13.0.06.ttf" \
-    installed_file1="${W_FONTSDIR_WIN}/unifont.ttf"
+    installed_file1="\${W_FONTSDIR_WIN}/unifont.ttf"
 
 load_unifont()
 {
@@ -15588,7 +15597,7 @@ w_metadata 3m_library apps \
     year="2015" \
     media="download" \
     file1="cloudLibrary-2.1.1702011951-Setup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/cloudLibrary/cloudLibrary.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/cloudLibrary/cloudLibrary.exe" \
     homepage="https://www.yourcloudlibrary.com/"
 
 load_3m_library()
@@ -15606,7 +15615,7 @@ w_metadata 7zip apps \
     year="2024" \
     media="download" \
     file1="7z2409.exe" \
-    installed_exe1="${W_PROGRAMS_WIN}/7-Zip/7zFM.exe"
+    installed_exe1="\${W_PROGRAMS_WIN}/7-Zip/7zFM.exe"
 
 load_7zip()
 {
@@ -15629,7 +15638,7 @@ w_metadata adobe_diged apps \
     year="2011" \
     media="download" \
     file1="setup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Adobe/Adobe Digital Editions/digitaleditions.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Adobe/Adobe Digital Editions/digitaleditions.exe" \
     homepage="https://www.adobe.com/solutions/ebook/digital-editions.html"
 
 load_adobe_diged()
@@ -15647,7 +15656,7 @@ w_metadata adobe_diged4 apps \
     year="2015" \
     media="download" \
     file1="ADE_4.5_Installer.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Adobe/Adobe Digital Editions 4.5/DigitalEditions.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Adobe/Adobe Digital Editions 4.5/DigitalEditions.exe" \
     homepage="https://www.adobe.com/solutions/ebook/digital-editions.html"
 
 load_adobe_diged4()
@@ -15684,7 +15693,7 @@ w_metadata autohotkey apps \
     year="2010" \
     media="download" \
     file1="AutoHotkey_1.1.36.01_setup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/AutoHotkey/AutoHotkey.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/AutoHotkey/AutoHotkey.exe"
 
 load_autohotkey()
 {
@@ -15701,7 +15710,7 @@ w_metadata busybox apps \
     year="2025" \
     media="download" \
     file1="busybox-w32-FRP-5579-g5749feb35.exe" \
-    installed_exe1="${W_SYSTEM32_DLLS_WIN}/busybox.exe"
+    installed_exe1="\${W_SYSTEM32_DLLS_WIN}/busybox.exe"
 
 load_busybox()
 {
@@ -15724,7 +15733,7 @@ w_metadata cmake apps \
     year="2013" \
     media="download" \
     file1="cmake-2.8.11.2-win32-x86.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/CMake 2.8/bin/cmake-gui.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/CMake 2.8/bin/cmake-gui.exe"
 
 load_cmake()
 {
@@ -15741,7 +15750,7 @@ w_metadata colorprofile apps \
     year="2005" \
     media="download" \
     file1="ColorProfile.exe" \
-    installed_exe1="${W_WINDIR_WIN}/system32/spool/drivers/color/sRGB Color Space Profile.icm"
+    installed_exe1="\${W_WINDIR_WIN}/system32/spool/drivers/color/sRGB Color Space Profile.icm"
 
 load_colorprofile()
 {
@@ -15761,7 +15770,7 @@ w_metadata controlpad apps \
     year="1997" \
     media="download" \
     file1="setuppad.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/ActiveX Control Pad/PED.EXE"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/ActiveX Control Pad/PED.EXE"
 
 load_controlpad()
 {
@@ -15788,7 +15797,7 @@ w_metadata controlspy apps \
     year="2005" \
     media="download" \
     file1="ControlSpyV6.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Microsoft/ControlSpy/ControlSpyV6.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Microsoft/ControlSpy/ControlSpyV6.exe"
 
 load_controlspy()
 {
@@ -15810,7 +15819,7 @@ w_metadata dxdiag dlls \
     year="2010" \
     media="download" \
     file1="../directx9/directx_feb2010_redist.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/dxdiag.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/dxdiag.exe"
 
 load_dxdiag()
 {
@@ -15845,7 +15854,7 @@ w_metadata dxwnd apps \
     year="2011" \
     media="download" \
     file1="v2_05_88_build.rar" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/dxwnd/dxwnd.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/dxwnd/dxwnd.exe" \
     homepage="https://dxwnd.sourceforge.io"
 
 load_dxwnd()
@@ -15884,7 +15893,7 @@ w_metadata firefox apps \
     year="2017" \
     media="download" \
     file1="FirefoxSetup51.0.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Mozilla Firefox/firefox.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Mozilla Firefox/firefox.exe"
 
 load_firefox()
 {
@@ -15901,7 +15910,7 @@ w_metadata fontxplorer apps \
     year="2001" \
     media="download" \
     file1="Font_Xplorer_122_Free.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Font Xplorer/FXplorer.exe" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Font Xplorer/FXplorer.exe" \
     homepage="http://www.moonsoftware.com/fxplorer.asp"
 
 load_fontxplorer()
@@ -15922,7 +15931,7 @@ w_metadata foobar2000 apps \
     year="2018" \
     media="manual_download" \
     file1="foobar2000_v1.4.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/foobar2000/foobar2000.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/foobar2000/foobar2000.exe"
 
 load_foobar2000()
 {
@@ -15942,7 +15951,7 @@ w_metadata hhw apps \
     year="2000" \
     media="download" \
     file1="htmlhelp.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/HTML Help Workshop/hhw.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/HTML Help Workshop/hhw.exe"
 
 load_hhw()
 {
@@ -15980,7 +15989,7 @@ w_metadata iceweasel apps \
     year="2015" \
     media="download" \
     file1="icecat-31.7.0.en-US.win32.zip" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/icecat/icecat.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/icecat/icecat.exe"
 
 load_iceweasel()
 {
@@ -16081,7 +16090,7 @@ w_metadata ie7 dlls \
     media="download" \
     conflicts="ie6 ie8" \
     file1="IE7-WindowsXP-x86-enu.exe" \
-    installed_file1="${W_WINDIR_WIN}/ie7.log"
+    installed_file1="\${W_WINDIR_WIN}/ie7.log"
 
 load_ie7()
 {
@@ -16189,7 +16198,7 @@ w_metadata ie8 dlls \
     media="download" \
     conflicts="ie6 ie7" \
     file1="IE8-WindowsXP-x86-ENU.exe" \
-    installed_file1="${W_WINDIR_WIN}/ie8_main.log"
+    installed_file1="\${W_WINDIR_WIN}/ie8_main.log"
 
 load_ie8()
 {
@@ -16369,7 +16378,7 @@ w_metadata kindle apps \
     year="2017" \
     media="download" \
     file1="KindleForPC-installer-1.16.44025.exe" \
-    installed_exe1="${W_PROGRAMS_WIN}/Amazon/Kindle/Kindle.exe" \
+    installed_exe1="\${W_PROGRAMS_WIN}/Amazon/Kindle/Kindle.exe" \
     homepage="https://www.amazon.com/kindle-dbs/fd/kcp"
 
 load_kindle()
@@ -16402,7 +16411,7 @@ w_metadata kobo apps \
     year="2011" \
     media="download" \
     file1="KoboSetup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Kobo/Kobo.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Kobo/Kobo.exe" \
     homepage="http://www.borders.com/online/store/MediaView_ereaderapps"
 
 load_kobo()
@@ -16489,7 +16498,7 @@ w_metadata mpc apps \
     year="2014" \
     media="download" \
     file1="MPC-HC.1.7.5.x86.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/MPC-HC/mpc-hc.exe" \
+    installed_file1="\${W_PROGRAMS_X86_WIN}/MPC-HC/mpc-hc.exe" \
     homepage="https://mpc-hc.sourceforge.io/"
 
 load_mpc()
@@ -16507,7 +16516,7 @@ w_metadata mspaint apps \
     year="2010" \
     media="download" \
     file1="windowsxp-kb978706-x86-enu_f4e076b3867c2f08b6d258316aa0e11d6822b8d7.exe" \
-    installed_file1="${W_WINDIR_WIN}/mspaint.exe"
+    installed_file1="\${W_WINDIR_WIN}/mspaint.exe"
 
 load_mspaint()
 {
@@ -16567,7 +16576,7 @@ w_metadata njcwp_trial apps \
     year="2015" \
     media="download" \
     file1="njcwp610sw15918.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/NJStar Chinese WP6/NJStar.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/NJStar Chinese WP6/NJStar.exe" \
     homepage="https://www.njstar.com/cms/njstar-chinese-word-processor"
 
 load_njcwp_trial()
@@ -16602,7 +16611,7 @@ w_metadata njjwp_trial apps \
     year="2009" \
     media="download" \
     file1="njjwp610sw15918.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/NJStar Japanese WP6/NJStarJ.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/NJStar Japanese WP6/NJStarJ.exe" \
     homepage="https://www.njstar.com/cms/njstar-japanese-word-processor"
 
 load_njjwp_trial()
@@ -16637,7 +16646,7 @@ w_metadata nook apps \
     year="2011" \
     media="download" \
     file1="bndr2_setup_latest.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Barnes & Noble/BNDesktopReader/BNDReader.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Barnes & Noble/BNDesktopReader/BNDReader.exe" \
     homepage="https://www.barnesandnoble.com/h/nook/apps"
 
 load_nook()
@@ -16667,7 +16676,7 @@ w_metadata npp apps \
     year="2026" \
     media="download" \
     file1="npp.8.9.1.Installer.x64.exe" \
-    installed_exe1="${W_PROGRAMS_WIN}/Notepad++/notepad++.exe"
+    installed_exe1="\${W_PROGRAMS_WIN}/Notepad++/notepad++.exe"
 
 load_npp()
 {
@@ -16806,7 +16815,7 @@ w_metadata protectionid apps \
     year="2016" \
     media="manual_download" \
     file1="ProtectionId.685.December.2016.rar" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/protection_id.exe"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/protection_id.exe"
 
 load_protectionid()
 {
@@ -16827,7 +16836,7 @@ w_metadata psdk2003 apps \
     year="2003" \
     media="download" \
     file1="5.2.3790.1830.15.PlatformSDK_Svr2003SP1_rtm.img" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Microsoft Platform SDK/SetEnv.Cmd"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Microsoft Platform SDK/SetEnv.Cmd"
 
 load_psdk2003()
 {
@@ -16919,7 +16928,7 @@ w_metadata safari apps \
     year="2010" \
     media="download" \
     file1="SafariSetup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Safari/Safari.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Safari/Safari.exe"
 
 load_safari()
 {
@@ -16941,7 +16950,7 @@ w_metadata sketchup apps \
     year="2012" \
     media="download" \
     file1="GoogleSketchUpWEN.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Google/Google SketchUp 8/SketchUp.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Google/Google SketchUp 8/SketchUp.exe"
 
 load_sketchup()
 {
@@ -16986,7 +16995,7 @@ w_metadata steam apps \
     year="2010" \
     media="download" \
     file1="SteamSetup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Steam/Steam.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Steam/Steam.exe"
 
 load_steam()
 {
@@ -17030,7 +17039,7 @@ w_metadata ubisoftconnect apps \
     year="2020" \
     media="download" \
     file1="UbisoftConnectInstaller.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
 
 load_ubisoftconnect()
 {
@@ -17050,7 +17059,7 @@ w_metadata utorrent apps \
     year="2011" \
     media="manual_download" \
     file1="utorrent_2.2.1.exe" \
-    installed_exe1="${W_WINDIR_WIN}/utorrent.exe"
+    installed_exe1="\${W_WINDIR_WIN}/utorrent.exe"
 
 load_utorrent()
 {
@@ -17098,7 +17107,7 @@ w_metadata vc2005express apps \
     year="2005" \
     media="download" \
     file1="VC.iso" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 8/Common7/IDE/VCExpress.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 8/Common7/IDE/VCExpress.exe"
 
 load_vc2005express()
 {
@@ -17161,7 +17170,7 @@ w_metadata vc2005trial apps \
     year="2005" \
     media="download" \
     file1="En_vs_2005_vsts_180_Trial.img" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 8/Common7/IDE/devenv.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 8/Common7/IDE/devenv.exe"
 
 load_vc2005trial()
 {
@@ -17222,7 +17231,7 @@ w_metadata vc2008express apps \
     year="2008" \
     media="download" \
     file1="VS2008ExpressENUX1397868.iso" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 9.0/Common7/IDE/VCExpress.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 9.0/Common7/IDE/VCExpress.exe"
 
 load_vc2008express()
 {
@@ -17249,7 +17258,7 @@ w_metadata vc2010express apps \
     year="2010" \
     media="download" \
     file1="VS2010Express1.iso" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 10.0/Common7/IDE/VCExpress.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Microsoft Visual Studio 10.0/Common7/IDE/VCExpress.exe"
 
 load_vc2010express()
 {
@@ -17288,7 +17297,7 @@ w_metadata vlc apps \
     year="2026" \
     media="download" \
     file1="vlc-3.0.23-win64.exe" \
-    installed_file1="${W_PROGRAMS_WIN}/VideoLAN/VLC/vlc.exe" \
+    installed_file1="\${W_PROGRAMS_WIN}/VideoLAN/VLC/vlc.exe" \
     homepage="https://www.videolan.org/vlc/"
 
 load_vlc()
@@ -17306,7 +17315,7 @@ w_metadata winamp apps \
     year="2013" \
     media="download" \
     file1="winamp5666_full_all_redux.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Winamp/winamp.exe" \
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Winamp/winamp.exe" \
     homepage="https://www.winamp.com/"
 
 load_winamp()
@@ -17365,7 +17374,7 @@ w_metadata winrar apps \
     year="1993" \
     media="download" \
     file1="winrar-x32-611.exe" \
-    installed_exe1="${W_PROGRAMS_WIN}/WinRAR/WinRAR.exe"
+    installed_exe1="\${W_PROGRAMS_WIN}/WinRAR/WinRAR.exe"
 
 load_winrar()
 {
@@ -17467,7 +17476,7 @@ w_metadata wme9 apps \
     year="2002" \
     media="download" \
     file1="WMEncoder.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Windows Media Components/Encoder/wmenc.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Windows Media Components/Encoder/wmenc.exe"
 
 load_wme9()
 {
@@ -17510,7 +17519,7 @@ w_metadata wmp9 dlls \
     year="2003" \
     media="download" \
     file1="MPSetup.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}"/l3codeca.acm
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}"/l3codeca.acm
 
 load_wmp9()
 {
@@ -17566,7 +17575,7 @@ w_metadata wmp10 dlls \
     year="2006" \
     media="download" \
     file1="MP10Setup.exe" \
-    installed_file1="${W_SYSTEM32_DLLS_WIN}/l3codecp.acm"
+    installed_file1="\${W_SYSTEM32_DLLS_WIN}/l3codecp.acm"
 
 load_wmp10()
 {
@@ -17613,7 +17622,7 @@ w_metadata wmp11 dlls \
     year="2007" \
     media="download" \
     file1="wmp11-windowsxp-x86-enu.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/Windows Media Player/wmplayer.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/Windows Media Player/wmplayer.exe"
 
 load_wmp11()
 {
@@ -17674,7 +17683,7 @@ w_metadata 3dmark2000 benchmarks \
     year="2000" \
     media="download" \
     file1="3dmark2000_v11_100308.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/MadOnion.com/3DMark2000/3DMark2000.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/MadOnion.com/3DMark2000/3DMark2000.exe"
 
 load_3dmark2000()
 {
@@ -17725,7 +17734,7 @@ w_metadata 3dmark2001 benchmarks \
     year="2001" \
     media="download" \
     file1="3dmark2001se_330_100308.exe" \
-    installed_file1="${W_PROGRAMS_X86_WIN}/MadOnion.com/3DMark2001 SE/3DMark2001SE.exe"
+    installed_file1="\${W_PROGRAMS_X86_WIN}/MadOnion.com/3DMark2001 SE/3DMark2001SE.exe"
 
 load_3dmark2001()
 {
@@ -17769,7 +17778,7 @@ w_metadata 3dmark03 benchmarks \
     year="2003" \
     media="manual_download" \
     file1="3DMark03_v360_1901.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Futuremark/3DMark03/3DMark03.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Futuremark/3DMark03/3DMark03.exe"
 
 load_3dmark03()
 {
@@ -17827,7 +17836,7 @@ w_metadata 3dmark05 benchmarks \
     year="2005" \
     media="download" \
     file1="3dmark05_v130_1901.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Futuremark/3DMark05/3DMark05.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Futuremark/3DMark05/3DMark05.exe"
 
 load_3dmark05()
 {
@@ -17872,7 +17881,7 @@ w_metadata 3dmark06 benchmarks \
     year="2006" \
     media="manual_download" \
     file1="3DMark06_v121_installer.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Futuremark/3DMark06/3DMark06.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Futuremark/3DMark06/3DMark06.exe"
 
 load_3dmark06()
 {
@@ -17923,7 +17932,7 @@ w_metadata stalker_pripyat_bench benchmarks \
     year="2009" \
     media="manual_download" \
     file1="stkcop-bench-setup.exe" \
-    installed_exe1="${W_PROGRAMS_X86_WIN}/Call Of Pripyat Benchmark/Benchmark.exe"
+    installed_exe1="\${W_PROGRAMS_X86_WIN}/Call Of Pripyat Benchmark/Benchmark.exe"
 
 load_stalker_pripyat_bench()
 {
@@ -18028,7 +18037,7 @@ w_metadata wglgears benchmarks \
     year="2005" \
     media="download" \
     file1="wglgears.exe" \
-    installed_exe1="${W_SYSTEM32_DLLS_WIN}/wglgears.exe"
+    installed_exe1="\${W_SYSTEM32_DLLS_WIN}/wglgears.exe"
 
 load_wglgears()
 {
@@ -20116,7 +20125,10 @@ execute_command()
         unattended) winetricks_set_unattended 1 ;;
         attended) winetricks_set_unattended 0 ;;
         arch=*) winetricks_set_winearch "${arg}" ;;
-        prefix=*) winetricks_set_wineprefix "${arg}" ;;
+        prefix=*)
+            _W_prefix_name="${1#prefix=}"
+            winetricks_set_wineprefix "${_W_prefix_name}"
+            ;;
         annihilate) winetricks_annihilate_wineprefix ;;
         folder) w_open_folder "${WINEPREFIX}" ;;
         winecfg) "${WINE}" winecfg ;;
@@ -20303,7 +20315,6 @@ if ! test "${WINETRICKS_LIB}"; then
                             # the GUI, this may have an "arch=* " prefix
                             _W_arch=$(echo "${verbs}" | grep -o 'arch=.*' | cut -d' ' -f1)
                             _W_prefix=$(echo "${verbs}" | grep -o 'prefix=.*')
-                            _W_prefix_name="${_W_prefix#*=}"
                             if [ -n "${_W_arch}" ]; then
                                 execute_command "${_W_arch}"
                             fi
