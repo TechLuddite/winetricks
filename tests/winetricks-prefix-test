@@ -1,0 +1,94 @@
+#!/bin/sh
+# Headless regression test for logging switches between Wine prefixes.
+
+winetricks=${1:-$(dirname "$0")/../src/winetricks}
+test_dir=$(mktemp -d) || exit 1
+trap 'rm -rf "${test_dir}"' 0
+
+mkdir -p "${test_dir}/bin" "${test_dir}/tmp" || exit 1
+cat > "${test_dir}/bin/wine" <<'WINE'
+#!/bin/sh
+case "$1" in
+    --version) echo wine-10.0 ;;
+    wineboot)
+        mkdir -p "${WINEPREFIX}/dosdevices/c:/windows/Fonts"
+        if [ "${WINEARCH}" = win64 ]; then
+            mkdir -p "${WINEPREFIX}/dosdevices/c:/windows/syswow64"
+        fi
+        ;;
+    cmd) test "$*" = 'cmd /c echo init' ;;
+    cmd.exe) printf '%s\n' 'C:\Stub Dir' ;;
+    -w) ;;
+    *) exit 1 ;;
+esac
+WINE
+chmod +x "${test_dir}/bin/wine" || exit 1
+ln -s wine "${test_dir}/bin/wineserver" || exit 1
+
+(
+    export HOME="${test_dir}/home" TMPDIR="${test_dir}/tmp"
+    export XDG_DATA_HOME="${HOME}/data" XDG_CACHE_HOME="${HOME}/cache" XDG_CONFIG_HOME="${HOME}/config"
+    export WINEPREFIX="${HOME}/default prefix" WINE_PREFIXES="${HOME}/prefixes"
+    export WINE="${test_dir}/bin/wine" WINESERVER="${test_dir}/bin/wineserver"
+    export WINETRICKS_LIB=1 WINETRICKS_GUI=none WINETRICKS_LATEST_VERSION_CHECK=development
+    export WINE64="${WINE}" W_NO_WIN64_WARNINGS=1
+    unset LAST_WINEPREFIX WINEARCH WINETRICKS_SUPER_QUIET _W_wine_not_needed
+    mkdir -p "${WINEPREFIX}/dosdevices/c:/windows/Fonts" \
+        "${WINEPREFIX}/dosdevices/c:/windows/syswow64" \
+        "${WINE_PREFIXES}/my32/dosdevices/c:/windows/Fonts" || exit 1
+
+    # Sourcing the library registers verbs before Wine is initialized.
+    WINETRICKS_METADATA="${test_dir}/metadata"
+    for category in apps benchmarks dlls fonts settings mkprefix; do
+        mkdir -p "${WINETRICKS_METADATA}/${category}" || exit 1
+    done
+    _W_wine_not_needed=1
+    # shellcheck disable=SC1090
+    . "${winetricks}" || exit 1
+    unset _W_wine_not_needed
+
+    # The stub wine and wineserver represent a new WoW64 installation.
+    # shellcheck disable=SC2329
+    winetricks_get_file_arch()
+    {
+        echo x86_64
+    }
+
+    winetricks_init > "${test_dir}/startup.out" 2> "${test_dir}/startup.err"
+    test "${W_ARCH}" = win64 || exit 1
+
+    # An explicit creation setting can disagree with an existing prefix's architecture.
+    export WINEARCH=win64
+    winetricks_set_wineprefix my32
+    test "${W_ARCH}" = win32 || exit 1
+    winetricks_set_wineprefix my32
+    winetricks_set_wineprefix ''
+    test "${W_ARCH}" = win64 || exit 1
+
+    winetricks_set_winearch 32
+    winetricks_set_wineprefix new32
+    test "${W_ARCH}" = win32 || exit 1
+
+    export WINETRICKS_SUPER_QUIET=1
+    winetricks_set_wineprefix ''
+    test "${W_ARCH}" = win64 || exit 1
+) > "${test_dir}/switches.out" 2> "${test_dir}/switches.err" || {
+    cat "${test_dir}/startup.out" "${test_dir}/startup.err" "${test_dir}/switches.err" >&2
+    exit 1
+}
+
+cat > "${test_dir}/expected" <<EOF_EXPECTED
+Using WINEPREFIX "${test_dir}/home/prefixes/my32" with WINEARCH=win32
+Using WINEPREFIX "${test_dir}/home/default prefix" with WINEARCH=win64
+Creating WINEPREFIX "${test_dir}/home/prefixes/new32" with WINEARCH=win32
+EOF_EXPECTED
+
+if ! test -s "${test_dir}/switches.out" &&
+    ! grep -q 'Using WINEPREFIX' "${test_dir}/startup.err" &&
+    grep -q 'with wine-10.0 and WINEARCH=win64$' "${test_dir}/startup.out"; then
+    sed -n '/WINEPREFIX "/p' "${test_dir}/switches.err" > "${test_dir}/actual"
+    diff -u "${test_dir}/expected" "${test_dir}/actual"
+else
+    cat "${test_dir}/startup.out" "${test_dir}/startup.err" "${test_dir}/switches.out" "${test_dir}/switches.err" >&2
+    exit 1
+fi

@@ -4606,6 +4606,8 @@ winetricks_set_wineprefix()
         return
     fi
 
+    # Startup and explicit prefix creation already have their own messages.
+    _W_log_prefix_switch=${LAST_WINEPREFIX:+1}
     LAST_WINEPREFIX="${WINEPREFIX}"
     export WINEPREFIX
     w_try_mkdir "$(dirname "${WINEPREFIX}")"
@@ -4620,6 +4622,7 @@ winetricks_set_wineprefix()
 
     if [ ! -d "${WINEPREFIX}" ] && [ -n "${WINEARCH}" ]; then
         w_info "Creating WINEPREFIX \"${WINEPREFIX}\" with WINEARCH=${WINEARCH}"
+        unset _W_log_prefix_switch
         "${WINE}" wineboot
         # apparently wineboot doesn't wait for the prefix to be ready
         # (to reproduce, run 'wine wineboot ; ls ~/.wine' it will often return before the .reg files are present
@@ -4715,7 +4718,8 @@ winetricks_set_wineprefix()
         # WINE64 = wine64, available on 64-bit prefixes
         # WINE_ARCH = the native wine for the prefix (wine for 32-bit or new wow mode, wine64 for classic wow mode)
         # WINE_MULTI = generic wine, new name
-        if [ -n "${WINE64}" ]; then
+        # A previous 32-bit prefix sets WINE64 to false.
+        if [ -n "${WINE64}" ] && [ "${WINE64}" != false ]; then
             true
         elif [ "${_W_wow64_style}" = "new" ]; then
             WINE64="${WINE}"
@@ -4910,6 +4914,10 @@ winetricks_set_wineprefix()
     fi
     w_try_mkdir "${W_FONTSDIR_UNIX}"
 
+    if [ -n "${_W_log_prefix_switch}" ] && [ -z "${WINETRICKS_SUPER_QUIET}" ]; then
+        printf 'Using WINEPREFIX "%s" with WINEARCH=%s\n' "${WINEPREFIX}" "${W_ARCH}" >&2
+    fi
+    unset _W_log_prefix_switch
 
     # Unset WINEARCH which might be set from winetricks_set_winearch().
     # It is no longer necessary after the new wineprefix was created
