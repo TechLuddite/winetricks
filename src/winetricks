@@ -3476,10 +3476,40 @@ winetricks_prefixmenu()
     unset _W_msg_help _W_msg_body _W_msg_title _W_msg_new _W_msg_default _W_msg_name
 }
 
+winetricks_gui_can_create_win64()
+{
+    # W_ARCH describes the current prefix. A win32 prefix does not rule out a 64-bit loader.
+    [ "${W_ARCH}" = win64 ] && return 0
+
+    _W_gui_wine="$(command -v "${WINE}")"
+    _W_gui_wine_bin="${WINE_BIN:-${_W_gui_wine}}"
+    case "$(winetricks_get_file_arch "${_W_gui_wine_bin}" 2>/dev/null)" in
+        i386|aarch32) ;;
+        *) return 0 ;; # Includes unified WoW64 and wrappers of unknown architecture.
+    esac
+
+    _W_gui_wine_name="${_W_gui_wine##*/}"
+    for _W_gui_loader in "${WINE64}" "${_W_wine64_override}" "${_W_gui_wine}64" \
+        "${_W_gui_wine%/*}/wine64${_W_gui_wine_name#wine}" "${_W_gui_wine_bin%/*}/wine64" \
+        "${WINE_BINDIR:+${WINE_BINDIR}/wine64}"; do
+        case "${_W_gui_loader}" in
+            ""|false) continue ;;
+        esac
+        _W_gui_loader="$(command -v "${_W_gui_loader}")"
+        if [ -f "${_W_gui_loader}" ] && [ -x "${_W_gui_loader}" ]; then
+            case "$(winetricks_get_file_arch "${_W_gui_loader}" 2>/dev/null)" in
+                i386|aarch32) ;;
+                *) return 0 ;;
+            esac
+        fi
+    done
+    return 1
+}
+
 # Graphically create new custom wineprefix.
 # This returns two verbs: arch and prefix, e.g. "arch=32 prefix=test".
 winetricks_mkprefixmenu()
-{
+(
     case ${LANG} in
         # TODO: translate to other languages
         bg*) _W_msg_title="Winetricks - създайте нов префикс"
@@ -3516,24 +3546,39 @@ winetricks_mkprefixmenu()
             ;;
     esac
 
+    if winetricks_gui_can_create_win64; then
+        _W_prefix_default_arch=64
+        _W_prefix_arch_choices='32|64'
+        set -- 32 32bit off 64 64bit on
+    else
+        _W_prefix_default_arch=32
+        _W_prefix_arch_choices=32
+        set -- 32 32bit on
+    fi
+
     case ${WINETRICKS_GUI} in
         zenity)
-            ${WINETRICKS_GUI} --forms --text="" --title "${_W_msg_title}" \
-                --add-combo="${_W_msg_arch}" --combo-values=32\|64 \
-                --add-entry="${_W_msg_name}" \
-                | sed -e 's/^\s*|/64|/' -e 's/^/arch=/' -e 's/|/ prefix=/'
+            _W_prefix_choice="$(zenity --forms --text="" --title "${_W_msg_title}" \
+                --add-combo="${_W_msg_arch}" --combo-values="${_W_prefix_arch_choices}" \
+                --add-entry="${_W_msg_name}")" || return 0
+            _W_prefix_arch="${_W_prefix_choice%%|*}"
+            _W_prefix_name="${_W_prefix_choice#*|}"
             ;;
         kdialog)
-            ${WINETRICKS_GUI} --title="${_W_msg_title}" \
-                --radiolist="${_W_msg_arch}" 32 32bit off 64 64bit on \
-                | sed -e 's/^$/64/' -e 's/^/arch=/'
-            ${WINETRICKS_GUI} --title="${_W_msg_title}" --inputbox="${_W_msg_name}" \
-                | sed -e 's/^/prefix=/'
+            _W_prefix_arch="$(kdialog --title="${_W_msg_title}" \
+                --radiolist="${_W_msg_arch}" "$@")" || return 0
+            _W_prefix_name="$(kdialog --title="${_W_msg_title}" --inputbox="${_W_msg_name}")" || return 0
             ;;
+        *) return 0 ;;
     esac
 
-    unset _W_msg_title _W_msg_name _W_msg_arch
-}
+    case "${_W_prefix_arch}" in
+        32) ;;
+        64) [ "${_W_prefix_default_arch}" = 64 ] || return 0 ;;
+        *) _W_prefix_arch="${_W_prefix_default_arch}" ;;
+    esac
+    printf 'arch=%s prefix=%s\n' "${_W_prefix_arch}" "${_W_prefix_name}"
+)
 
 # Display main menu, get which submenu the user wants
 winetricks_mainmenu()
@@ -5074,6 +5119,9 @@ winetricks_wine_setup()
     fi
 
     winetricks_latest_version_check
+
+    # Prefix setup assigns WINE64=false for win32 prefixes.
+    _W_wine64_override="${WINE64}"
 
     ######################
     # System-specific variables
