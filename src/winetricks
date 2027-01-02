@@ -2740,6 +2740,28 @@ w_metadata()
     esac
 }
 
+# The GUI can switch to a prefix of another architecture after verbs are registered.
+# While registering verbs, make these variables expand to a reference to themselves,
+# so that the paths in the .vars files are only resolved when those are sourced.
+_W_prefix_path_vars="W_COMMONFILES_WIN W_COMMONFILES_X86_WIN W_PROGRAMS_WIN W_PROGRAMS_X86_WIN W_PROGRAMW6432_WIN W_SYSTEM32_DLLS_WIN W_SYSTEM64_DLLS_WIN32 W_SYSTEM64_DLLS_WIN64"
+
+winetricks_defer_prefix_paths()
+{
+    for _W_var in ${_W_prefix_path_vars}; do
+        eval "_W_saved_${_W_var}=\"\${${_W_var}}\"; ${_W_var}='\${${_W_var}}'"
+    done
+    unset _W_var
+}
+
+# Undo winetricks_defer_prefix_paths, once all builtin verbs are registered
+winetricks_restore_prefix_paths()
+{
+    for _W_var in ${_W_prefix_path_vars}; do
+        eval "${_W_var}=\"\${_W_saved_${_W_var}}\"; unset _W_saved_${_W_var}"
+    done
+    unset _W_var
+}
+
 # Function for verbs to register their main executable [or, if name is given, other executables]
 # Deprecated. No-op for backwards compatibility
 w_declare_exe()
@@ -2796,11 +2818,9 @@ w_do_call()
         unset conflicts installed_file1 installed_exe1
 
         if winetricks_metadata_exists "$1"; then
-            # shellcheck disable=SC1090
-            . "${WINETRICKS_METADATA}"/*/"${1}.vars"
+            _W_metadata_verb="$1"
         elif winetricks_metadata_exists "${cmd}"; then
-            # shellcheck disable=SC1090
-            . "${WINETRICKS_METADATA}"/*/"${cmd}.vars"
+            _W_metadata_verb="${cmd}"
         elif test "${cmd}" = native || test "${cmd}" = disabled || test "${cmd}" = builtin || test "${cmd}" = default; then
             # ugly special case - can't have metadata for these verbs until we allow arbitrary parameters
             w_override_dlls "${cmd}" "${arg}"
@@ -2820,6 +2840,17 @@ w_do_call()
                     apps-0|benchmarks-0) winetricks_set_wineprefix "${cmd}";;
                     *) winetricks_set_wineprefix "${_W_prefix_name}";;
                 esac
+                ;;
+        esac
+
+        # Load metadata after setting the prefix, since installed_* paths depend on it
+        # shellcheck disable=SC1090
+        . "${WINETRICKS_METADATA}"/*/"${_W_metadata_verb}.vars"
+        unset _W_metadata_verb
+
+        case "${W_PLATFORM}" in
+            windows_cmd|wine_cmd) ;;
+            *)
                 # If it's a new wineprefix, give it metadata
                 if test ! -f "${WINEPREFIX}"/wrapper.cfg; then
                     echo ww_name=\""${title}"\" > "${WINEPREFIX}"/wrapper.cfg
@@ -4715,7 +4746,8 @@ winetricks_set_wineprefix()
         # WINE64 = wine64, available on 64-bit prefixes
         # WINE_ARCH = the native wine for the prefix (wine for 32-bit or new wow mode, wine64 for classic wow mode)
         # WINE_MULTI = generic wine, new name
-        if [ -n "${WINE64}" ]; then
+        # WINE64 is "false" if the previous prefix was 32-bit, so it needs to be detected again
+        if [ -n "${WINE64}" ] && [ "${WINE64}" != "false" ]; then
             true
         elif [ "${_W_wow64_style}" = "new" ]; then
             WINE64="${WINE}"
@@ -5559,6 +5591,8 @@ if ! test "${WINETRICKS_LIB}"; then
         0) winetricks_init "$1" ;;
         *) winetricks_init ;;
     esac
+
+    winetricks_defer_prefix_paths
 fi
 
 winetricks_install_app()
@@ -20240,6 +20274,8 @@ execute_command()
 }
 
 if ! test "${WINETRICKS_LIB}"; then
+    winetricks_restore_prefix_paths
+
     # If user opted out, save that preference now.
     winetricks_stats_save
 
