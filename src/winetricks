@@ -19595,7 +19595,7 @@ w_metadata nt351 settings \
 
 load_nt351()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver nt351
 }
 
@@ -19609,7 +19609,7 @@ w_metadata nt40 settings \
 
 load_nt40()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver nt40
 }
 
@@ -19636,7 +19636,7 @@ w_metadata win20 settings \
 
 load_win20()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win20
 }
 
@@ -19650,7 +19650,7 @@ w_metadata win2k settings \
 
 load_win2k()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win2k
 }
 
@@ -19703,7 +19703,7 @@ w_metadata win30 settings \
 
 load_win30()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win30
 }
 
@@ -19717,7 +19717,7 @@ w_metadata win31 settings \
 
 load_win31()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win31
 }
 
@@ -19796,7 +19796,7 @@ w_metadata win95 settings \
 
 load_win95()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win95
 }
 
@@ -19810,7 +19810,7 @@ w_metadata win98 settings \
 
 load_win98()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver win98
 }
 
@@ -19824,7 +19824,7 @@ w_metadata winme settings \
 
 load_winme()
 {
-    w_package_unsupported_win64
+    w_package_broken_win64 https://bugs.winehq.org/show_bug.cgi?id=56039 1.7.4 9.0
     w_set_winver winme
 }
 
