@@ -2686,6 +2686,7 @@ w_metadata()
     shift
     # Echo arguments to file, with double quotes around the values.
     # Used to use Perl here, but that was too slow on Cygwin.
+    _W_installed_markers=""
     for arg; do
         # If _W_wine_not_needed is set, we're a list command that isn't list-installed, and can ignore the installed_* errors:
         case "${arg}" in
@@ -2714,8 +2715,24 @@ w_metadata()
         # FIXME: backslashes get interpreted here.  This screws up
         # installed_file1 fairly often.  Fortunately, we can use forward
         # slashes in that variable instead of backslashes.
-        echo "${arg%%=*}"=\""${arg#*=}"\"
+        _W_metadata_key="${arg%%=*}"
+        echo "${_W_metadata_key}"=\""${arg#*=}"\"
+        case "${_W_metadata_key}" in
+            *[!a-z0-9_]*)
+                ;;
+            installed_file[0-9]*|installed_exe[0-9]*)
+                case "${W_ARCH}:${arg#*=}" in
+                    *:|win32:"${W_SYSTEM64_DLLS_WIN64}/"*)
+                        # The 64-bit system directory is absent in a 32-bit prefix.
+                        ;;
+                    *)
+                        _W_installed_markers="${_W_installed_markers} ${_W_metadata_key}"
+                        ;;
+                esac
+                ;;
+        esac
     done > "${file}"
+    printf 'installed_markers="%s"\n' "${_W_installed_markers# }" >> "${file}"
     echo category='"'"${_W_category}"'"' >> "${file}"
     # If the problem described above happens, you'd see errors like this:
     # /tmp/w.dank.4650/metadata/dlls/comctl32.vars: 6: Syntax error: Unterminated quoted string
@@ -2731,7 +2748,7 @@ w_metadata()
             fi
             ;;
     esac
-    unset _W_md_cmd
+    unset _W_md_cmd _W_metadata_key _W_installed_markers
 
     # Restore verbosity:
     case ${WINETRICKS_OPT_VERBOSE} in
@@ -2866,7 +2883,7 @@ w_do_call()
         fi
 
         # Verify install
-        if test "${installed_exe1}" || test "${installed_file1}"; then
+        if test -n "${installed_markers-}"; then
             if ! winetricks_is_installed "$1"; then
                 w_die "$1 install completed, but installed file ${_W_file_unix} not found"
             fi
@@ -4354,63 +4371,62 @@ winetricks_is_cached()
 # You must have already loaded its metadata before calling
 winetricks_is_installed()
 {
-    unset _W_file _W_file_unix
-    if test "${installed_exe1}"; then
-        _W_file="${installed_exe1}"
-    elif test "${installed_file1}"; then
-        _W_file="${installed_file1}"
-    else
-        return "${FALSE}"  # not installed
-    fi
+    unset _W_file_unix
+    test -n "${installed_markers-}" || return "${FALSE}"
 
     # Test if the verb has been executed before
-    if ! grep -qw "$1" "${WINEPREFIX}/winetricks.log" 2>/dev/null; then
-        unset _W_file
-        return "${FALSE}"  # not installed
-    fi
+    grep -qw "$1" "${WINEPREFIX}/winetricks.log" 2>/dev/null || return "${FALSE}"
 
     case "${W_PLATFORM}" in
         windows_cmd|wine_cmd)
-            # On Windows, there's no wineprefix, just check if file's there
-            _W_file_unix="$(w_pathconv -u "${_W_file}")"
-            if test -f "${_W_file_unix}"; then
-                unset _W_file _W_file_unix _W_prefix
-                return "${TRUE}"  # installed
-            fi
+            _W_prefix="${WINEPREFIX}"
             ;;
         *)
-            # Compute wineprefix for this app
             case "${_W_category}-${WINETRICKS_OPT_SHAREDPREFIX}" in
-                apps-0|benchmarks-0)
-                    _W_prefix="${W_PREFIXES_ROOT}/$1"
-                    ;;
-                *)
-                    _W_prefix="${WINEPREFIX}"
-                    ;;
+                apps-0|benchmarks-0) _W_prefix="${W_PREFIXES_ROOT}/$1" ;;
+                *) _W_prefix="${WINEPREFIX}" ;;
             esac
 
-            if test -d "${_W_prefix}/dosdevices"; then
-                # 'win7 vcrun2005' creates different file than 'winxp vcrun2005'
-                # so let it specify multiple, separated by |
-                _W_IFS="${IFS}"
-                IFS='|'
-
-                for _W_file_ in ${_W_file}; do
-                    _W_file_unix="$(WINEPREFIX="${_W_prefix}" w_pathconv -u "${_W_file_}")"
-
-                    if test -f "${_W_file_unix}" && ! grep -q "Wine placeholder DLL" "${_W_file_unix}"; then
-                        IFS="${_W_IFS}"
-                        unset _W_file _W_file_ _W_file_unix _W_prefix _W_IFS
-                        return "${TRUE}"  # installed
-                    fi
-                done
-
-                IFS="${_W_IFS}"
+            if ! test -d "${_W_prefix}/dosdevices"; then
+                unset _W_prefix
+                return "${FALSE}"
             fi
             ;;
     esac
-    unset _W_file _W_prefix _W_IFS  # leak _W_file_unix for caller. Is this wise?
-    return "${FALSE}"  # not installed
+
+    # Metadata lists the declared keys, including when their numbering has gaps.
+    # shellcheck disable=SC2086
+    for _W_marker in ${installed_markers-}; do
+        eval '_W_file=${'"${_W_marker}"'}'
+        if ! winetricks_check_installed_file "${_W_file}" "${_W_prefix}"; then
+            unset _W_marker _W_file _W_prefix
+            return "${FALSE}"  # Leave _W_file_unix for the install error.
+        fi
+    done
+
+    unset _W_marker _W_file _W_file_unix _W_prefix
+    return "${TRUE}"
+}
+
+winetricks_check_installed_file()
+{
+    # A marker may name alternative files separated by |.
+    while :; do
+        _W_file_unix="$(WINEPREFIX="$2" w_pathconv -u "${1%%|*}")"
+        if test -f "${_W_file_unix}"; then
+            case "${W_PLATFORM}" in
+                windows_cmd|wine_cmd) return "${TRUE}" ;;
+            esac
+            if ! grep -q "Wine placeholder DLL" "${_W_file_unix}"; then
+                return "${TRUE}"
+            fi
+        fi
+
+        case "$1" in
+            *'|'*) set -- "${1#*|}" "$2" ;;
+            *) return "${FALSE}" ;;
+        esac
+    done
 }
 
 # List verbs which are already fully cached locally
@@ -6919,7 +6935,7 @@ w_metadata dpvoice dlls \
     file1="../directx9/directx_feb2010_redist.exe" \
     installed_file1="${W_SYSTEM32_DLLS_WIN}/dpvoice.dll" \
     installed_file2="${W_SYSTEM32_DLLS_WIN}/dpvvox.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/dpvacm.dll"
+    installed_file3="${W_SYSTEM32_DLLS_WIN}/dpvacm.dll"
 
 load_dpvoice()
 {
@@ -8313,7 +8329,7 @@ w_metadata dxvk_nvapi0061 dlls \
     media="download" \
     file1="dxvk-nvapi-v0.6.1.tar.gz" \
     installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file2="${W_SYSTEM64_DLLS_WIN64}/nvapi64.dll"
 
 load_dxvk_nvapi0061()
 {
@@ -8328,7 +8344,7 @@ w_metadata dxvk_nvapi009 dlls \
     media="download" \
     file1="dxvk-nvapi-v0.9.0.tar.gz" \
     installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file2="${W_SYSTEM64_DLLS_WIN64}/nvapi64.dll"
 
 load_dxvk_nvapi009()
 {
@@ -8344,7 +8360,7 @@ w_metadata dxvk_nvapi dlls \
     year="2025" \
     media="download" \
     installed_file1="${W_SYSTEM32_DLLS_WIN}/nvapi.dll" \
-    installed_file2="${W_SYSTEM32_DLLS_WIN}/nvapi64.dll"
+    installed_file2="${W_SYSTEM64_DLLS_WIN64}/nvapi64.dll"
 
 load_dxvk_nvapi()
 {
