@@ -9301,6 +9301,9 @@ load_dotnet40()
 
     w_override_dlls native mscoree
 
+    # Wine < 11.1 doesn't create this directory, and ngen.exe fails without it, see https://bugs.winehq.org/show_bug.cgi?id=45930
+    w_try_mkdir "${W_WINDIR_UNIX}/assembly"
+
     "${WINE}" reg add "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full" /v Install /t REG_DWORD /d 0001 /f
     "${WINE}" reg add "HKLM\\Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full" /v Version /t REG_SZ /d "4.0.30319" /f
 
@@ -9360,6 +9363,9 @@ load_dotnet40_kb2468871()
 
     w_try_cd "${W_TMP}"
     WINEDLLOVERRIDES="ngen.exe=n" w_try "${WINE}" msiexec /p NDP40-KB2468871.msp
+
+    # Wine < 11.1 doesn't create this directory, and ngen.exe fails without it, see https://bugs.winehq.org/show_bug.cgi?id=45930
+    w_try_mkdir "${W_WINDIR_UNIX}/assembly"
 
     # See https://bugs.winehq.org/show_bug.cgi?id=47277#c9
     case "${LANG}" in
