@@ -1578,6 +1578,12 @@ w_download_to()
         w_try_mkdir "${_W_cache}"
     fi
 
+    # Try to resume an existing cache file before using the regular download attempts.
+    case "${WINETRICKS_DOWNLOADER}" in
+        aria2c|curl|wget) _W_resume=1 ;;
+        *) _W_resume=0 ;;
+    esac
+
     # Try download twice, unless ${WINETRICKS_NO_ARCHIVE_ORG} is set (e.g., by winetricks-test)
     checksum_ok=""
     if [ -n "${WINETRICKS_NO_ARCHIVE_ORG}" ]; then
@@ -1588,10 +1594,6 @@ w_download_to()
     # Set olddir before entering the loop, otherwise second try will overwrite
     _W_dl_olddir=$(pwd)
     while test ${tries} -lt 2 ; do
-        # Warn on a second try
-        test "${tries}" -eq 1 && winetricks_dl_warning
-        tries=$((tries + 1))
-
         if test -s "${_W_cache}/${_W_file}" ; then
             if test "${_W_sum}" ; then
                 # If checksum matches, declare success and exit loop
@@ -1618,7 +1620,9 @@ w_download_to()
                         zh_TW*|zh_HK*) w_warn "${_W_cache}/${_W_file} 的總和檢查碼不符，正在重新下載。" ;;
                         *) w_warn "Checksum for ${_W_cache}/${_W_file} did not match, retrying download" ;;
                     esac
-                    mv -f "${_W_cache}/${_W_file}" "${_W_cache}/${_W_file}".bak
+                    if test "${_W_resume}" = 0; then
+                        w_try mv -f "${_W_cache}/${_W_file}" "${_W_cache}/${_W_file}".bak
+                    fi
                 else
                     w_warn "Checksum for ${_W_cache}/${_W_file} did not match, but --force was used, so ignoring and trying anyway."
                     checksum_ok=1
@@ -1628,9 +1632,18 @@ w_download_to()
                 # file exists, no checksum known, declare success and exit loop
                 break
             fi
-        elif test -f "${_W_cache}/${_W_file}" ; then
-            # zero-length file, just delete before retrying
-            rm "${_W_cache}/${_W_file}"
+        else
+            _W_resume=0
+            if test -f "${_W_cache}/${_W_file}" ; then
+                # zero-length file, just delete before retrying
+                rm "${_W_cache}/${_W_file}"
+            fi
+        fi
+
+        if test "${_W_resume}" = 0; then
+            # Warn on a second try
+            test "${tries}" -eq 1 && winetricks_dl_warning
+            tries=$((tries + 1))
         fi
 
         w_try_cd "${_W_cache}"
@@ -1738,17 +1751,36 @@ w_download_to()
                 *.exe) chmod +x "${_W_file}" ;;
             esac
 
-            w_try_cd "${_W_dl_olddir}"
-            unset _W_dl_olddir
+            if test "${_W_resume}" = 1; then
+                w_get_sha256sum "${_W_file}"
+                if test "${_W_gotsha256sum}" = "${_W_sum}"; then
+                    checksum_ok=1
+                fi
+            fi
+            if test "${_W_resume}" = 0 || test "${checksum_ok}"; then
+                w_try_cd "${_W_dl_olddir}"
+                unset _W_dl_olddir
+                break
+            fi
+        fi
 
-            # downloaded successfully, exit from loop
-            break
+        if test "${_W_resume}" = 1; then
+            # Retry the same URL without the failed resume or its control file.
+            if test -f "${_W_file}"; then
+                w_try mv -f "${_W_file}" "${_W_file}".bak
+            fi
+            if test "${WINETRICKS_DOWNLOADER}" = aria2c && test -f "${_W_file}.aria2"; then
+                w_try mv -f "${_W_file}.aria2" "${_W_file}.aria2.bak"
+            fi
+            _W_resume=0
         elif test ${tries} = 2; then
             test -f "${_W_file}" && rm "${_W_file}"
             w_die "Downloading ${_W_url} failed"
+        else
+            # Download from the Wayback Machine on second try
+            _W_url="https://web.archive.org/web/2000/${_W_url}"
         fi
-        # Download from the Wayback Machine on second try
-        _W_url="https://web.archive.org/web/2000/${_W_url}"
+        w_try_cd "${_W_dl_olddir}"
     done
 
     if test "${_W_sum}" && test ! "${checksum_ok}"; then
