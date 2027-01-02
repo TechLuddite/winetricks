@@ -1,0 +1,93 @@
+#!/bin/sh
+
+set -e
+
+winetricks=${1:-./src/winetricks}
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "${tmpdir}"' 0
+
+mkdir "${tmpdir}/bin" "${tmpdir}/home"
+for category in apps benchmarks dlls fonts settings mkprefix; do
+    mkdir -p "${tmpdir}/metadata/${category}"
+done
+for tool in cut dirname grep rm sed sort tr; do
+    ln -s "$(command -v "${tool}")" "${tmpdir}/bin/${tool}"
+done
+
+cat > "${tmpdir}/loader" <<'STUB'
+#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "${probe_log}"
+[ "$#" -eq 1 ] && [ "$1" = --version ] || exit 1
+printf 'wine-10.0\n'
+STUB
+chmod +x "${tmpdir}/loader"
+ln -s loader "${tmpdir}/wineserver"
+
+run_setup() (
+    set +e
+    PATH="${tmpdir}/bin"
+    HOME="${tmpdir}/home"
+    TMPDIR="${tmpdir}"
+    probe_log="${tmpdir}/probe"
+    export PATH HOME TMPDIR probe_log
+
+    unset WINE WINEPREFIX WINETRICKS_WINE_VERSION WINETRICKS_SUPER_QUIET WINETRICKS_OPT_VERBOSE
+    [ "$#" -eq 0 ] || WINE=$1
+    WINESERVER="${tmpdir}/wineserver"
+    WINETRICKS_LIB=1
+    WINETRICKS_LATEST_VERSION_CHECK=development
+    WINETRICKS_GUI=none
+    W_PLATFORM=wine
+    WINETRICKS_METADATA="${tmpdir}/metadata"
+    export WINESERVER WINETRICKS_LIB WINETRICKS_LATEST_VERSION_CHECK WINETRICKS_GUI W_PLATFORM WINETRICKS_METADATA
+
+    rm -f "${WINETRICKS_METADATA}"/*/*.vars
+    export _W_wine_not_needed=1
+    # shellcheck source=/dev/null
+    . "${winetricks}" || exit 1
+    unset _W_wine_not_needed
+
+    # Stop before prefix initialization, which is outside loader discovery.
+    # shellcheck disable=SC2329
+    winetricks_set_wineprefix() { :; }
+    # shellcheck disable=SC2329
+    winetricks_print_version() { :; }
+
+    winetricks_wine_setup ''
+    printf '%s %s\n' "${WINE}" "${WINETRICKS_WINE_VERSION}"
+)
+
+check_setup() {
+    expected_status=$1
+    expected_output=$2
+    expected_probe=$3
+    shift 3
+
+    : > "${tmpdir}/probe"
+    status=0
+    output="$(run_setup "$@" 2>&1)" || status=$?
+    if [ "${status}" -eq "${expected_status}" ] && [ "$(cat "${tmpdir}/probe")" = "${expected_probe}" ]; then
+        if printf '%s\n' "${output}" | grep -Fxq "${expected_output}"; then
+            return 0
+        fi
+    fi
+
+    printf 'Expected status %s, output line "%s", and probe "%s".\n' \
+        "${expected_status}" "${expected_output}" "${expected_probe}" >&2
+    printf 'Got status %s, output:\n%s\nProbe log:\n' "${status}" "${output}" >&2
+    cat "${tmpdir}/probe" >&2
+    return 1
+}
+
+ln -s ../loader "${tmpdir}/bin/wine64"
+missing="${tmpdir}/missing-wine"
+check_setup 1 "warning: WINE is ${missing}, which is neither on the path nor an executable file" '' "${missing}"
+
+ln -s ../loader "${tmpdir}/bin/wine"
+check_setup 0 'wine wine-10.0' 'wine --version'
+
+rm "${tmpdir}/bin/wine" "${tmpdir}/bin/wine64"
+check_setup 1 'warning: WINE is wine, which is neither on the path nor an executable file' ''
+
+ln -s ../loader "${tmpdir}/bin/wine64"
+check_setup 0 'wine64 wine-10.0' 'wine64 --version'

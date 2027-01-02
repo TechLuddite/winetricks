@@ -5087,14 +5087,18 @@ winetricks_wine_setup()
             W_DRIVE_C="C:/"
             ;;
         *)
-            WINE="${WINE:-wine}"
+            _wine="${WINE:-wine}"
+            # Some Wine builds only provide a wine64 loader.
+            if [ -z "${WINE}" ] && ! command -v wine >/dev/null 2>&1 && command -v wine64 >/dev/null 2>&1; then
+                _wine=wine64
+            fi
             # Find wineserver.
             # Some distributions (Debian before wine 1.8-2) don't have it on the path.
             for x in \
                 "${WINESERVER}" \
-                "${WINE}server" \
-                "$(dirname "${WINE}")/server/wineserver" \
-                "$(dirname "${WINE}")/wineserver" \
+                "${_wine}server" \
+                "$(dirname "${_wine}")/server/wineserver" \
+                "$(dirname "${_wine}")/wineserver" \
                 "$(command -v wineserver 2> /dev/null)" \
                 /usr/bin/wineserver-development \
                 /usr/lib/wine/wineserver \
@@ -5114,8 +5118,8 @@ winetricks_wine_setup()
                 if test -x "${x}"; then
                     case "${x}" in
                         /usr/lib/*/wine-development/wineserver|/usr/bin/wineserver-development)
-                            if test -x /usr/bin/wine-development; then
-                                WINE="/usr/bin/wine-development"
+                            if [ -z "${WINE}" ] && [ "${_wine}" = wine ] && [ -x /usr/bin/wine-development ]; then
+                                _wine="/usr/bin/wine-development"
                             fi
                             ;;
                     esac
@@ -5133,6 +5137,8 @@ winetricks_wine_setup()
                 else
                     WINETRICKS_ORIGINAL_WINEPREFIX="${HOME}/.wine"
                 fi
+                WINE="${_wine}"
+                unset _wine
                 _abswine="$(command -v "${WINE}" 2>/dev/null)"
                 if ! test -x "${_abswine}" || ! test -f "${_abswine}"; then
                     w_die "WINE is ${WINE}, which is neither on the path nor an executable file"
