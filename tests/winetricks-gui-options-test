@@ -1,0 +1,164 @@
+#!/bin/sh
+# Usage: tests/winetricks-gui-options-test [winetricks-script] [shell [shell-option ...]]
+set -eu
+
+winetricks=${1:-./src/winetricks}
+case "${winetricks}" in
+    /*) ;;
+    *) winetricks="${PWD}/${winetricks}" ;;
+esac
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+if [ "$#" -eq 0 ]; then
+    set -- sh
+fi
+
+testdir=$(mktemp -d "${TMPDIR:-/tmp}/winetricks-gui-options.XXXXXXXX")
+trap 'rm -rf "${testdir}"' 0
+trap 'exit 1' HUP INT TERM
+mkdir "${testdir}/bin"
+
+cat > "${testdir}/bin/wine" <<'STUB'
+#!/bin/sh
+set -eu
+
+case "$1" in
+    --version) echo wine-10.0; exit 0 ;;
+esac
+
+case "${WINEPREFIX-}" in
+    "${HOME}"/*) ;;
+    *) echo "Unexpected Wine prefix: ${WINEPREFIX-}" >&2; exit 1 ;;
+esac
+if [ ! -f "${WINEPREFIX}/system.reg" ]; then
+    mkdir -p "${WINEPREFIX}/dosdevices/c:/windows"
+    arch=${WINEARCH:-win64}
+    printf '%s\n' "${arch}" > "${WINEPREFIX}/system.reg"
+    if [ "${arch}" = win64 ]; then
+        mkdir "${WINEPREFIX}/dosdevices/c:/windows/syswow64"
+    fi
+    printf '%s %s\n' "${WINEPREFIX#"${HOME}"/}" "${arch}" >> "${TEST_LOG}/prefixes"
+fi
+
+case "$1" in
+    cmd) echo init ;;
+    cmd.exe) printf '%s\n' 'C:\stub' ;;
+    winepath) printf '%s\n' "${WINEPREFIX}/dosdevices/c:/stub" ;;
+    wineboot) ;;
+    winecfg) printf '%s\n' "${WINEPREFIX#"${HOME}"/}" >> "${TEST_LOG}/verbs" ;;
+    *) echo "Unexpected Wine command: $*" >&2; exit 1 ;;
+esac
+STUB
+
+cat > "${testdir}/bin/wineserver" <<'STUB'
+#!/bin/sh
+test "$*" = -w
+STUB
+
+cat > "${testdir}/bin/zenity" <<'STUB'
+#!/bin/sh
+set -eu
+
+for arg; do
+    case "${arg}" in
+        --version) echo 3.44.0; exit 0 ;;
+        --radiolist)
+            printf '%s %s %s\n' "${0##*/}" "${WINEPREFIX#"${HOME}"/}" \
+                "$(cat "${WINEPREFIX}/system.reg")" >> "${TEST_LOG}/menus"
+            exit 1
+            ;;
+    esac
+done
+# Dismiss informational and warning dialogs.
+exit 0
+STUB
+
+cat > "${testdir}/bin/curl" <<'STUB'
+#!/bin/sh
+echo "Unexpected network command: ${0##*/}" >> "${TEST_LOG}/network"
+exit 1
+STUB
+
+for stub in wine wineserver zenity curl; do
+    chmod +x "${testdir}/bin/${stub}"
+done
+ln -s wine "${testdir}/bin/wine64"
+ln -s zenity "${testdir}/bin/kdialog"
+ln -s curl "${testdir}/bin/wget"
+ln -s curl "${testdir}/bin/aria2c"
+
+passed=0
+failed=0
+run_case()
+{
+    name=$1
+    expected_menu=$2
+    expected_prefixes=$3
+    expected_verbs=$4
+    shift 4
+
+    case_dir="${testdir}/${name}"
+    mkdir -p "${case_dir}/home" "${case_dir}/tmp"
+    for log in menus prefixes verbs network; do
+        : > "${case_dir}/${log}"
+    done
+
+    status=0
+    env -i PATH="${testdir}/bin:${PATH}" HOME="${case_dir}/home" TMPDIR="${case_dir}/tmp" \
+        WINE="${testdir}/bin/wine" WINESERVER="${testdir}/bin/wineserver" \
+        WINE64="${testdir}/bin/wine64" WINE_BIN="$(command -v sh)" WINESERVER_BIN="$(command -v sh)" \
+        WINE_PREFIXES="${case_dir}/home/prefixes" LANG=C DISPLAY=:99 \
+        TEST_LOG="${case_dir}" WINETRICKS_LATEST_VERSION_CHECK=development \
+        WINETRICKS_STATS_REPORT=0 W_NO_WIN64_WARNINGS=1 \
+        "$@" > "${case_dir}/output" 2>&1 || status=$?
+
+    menus=$(cat "${case_dir}/menus")
+    prefixes=$(cat "${case_dir}/prefixes")
+    verbs=$(cat "${case_dir}/verbs")
+    if [ "${status}" -eq 0 ] && [ "${menus}" = "${expected_menu}" ] && \
+        [ "${prefixes}" = "${expected_prefixes}" ] && [ "${verbs}" = "${expected_verbs}" ] && \
+        [ ! -s "${case_dir}/network" ]; then
+        passed=$((passed + 1))
+        printf 'PASS %s\n' "${name}"
+    else
+        failed=$((failed + 1))
+        printf 'FAIL %s (exit %s, menu calls %s)\n' "${name}" "${status}" "$(wc -l < "${case_dir}/menus")"
+        printf '  menus:    expected [%s], got [%s]\n' "${expected_menu}" "${menus}"
+        printf '  prefixes: expected [%s], got [%s]\n' "${expected_prefixes}" "${prefixes}"
+        printf '  verbs:    expected [%s], got [%s]\n' "${expected_verbs}" "${verbs}"
+        cat "${case_dir}/network" "${case_dir}/output"
+    fi
+}
+
+run_case gui-last 'zenity prefixes/test win64' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" arch=win64 prefix=test --gui
+run_case gui-first 'zenity prefixes/test win64' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" --gui arch=win64 prefix=test
+run_case gui-middle 'zenity prefixes/test win64' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" arch=64 --gui prefix=test
+run_case prefix-gui 'zenity prefixes/test win64' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" prefix=test --gui
+run_case arch-gui 'zenity .wine win32' '.wine win32' '' \
+    "$@" "${winetricks}" arch=win32 --gui
+run_case bare-gui 'zenity .wine win64' '.wine win64' '' \
+    "$@" "${winetricks}" --gui
+run_case default-gui 'zenity .wine win64' '.wine win64' '' \
+    "$@" "${winetricks}"
+run_case quiet-force-gui 'zenity prefixes/test win64' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" -q arch=win64 --force prefix=test --gui
+run_case explicit-backend 'kdialog prefixes/test win32' 'prefixes/test win32' '' \
+    "$@" "${winetricks}" arch=win32 prefix=test --gui=kdialog
+run_case prefix-verb '' 'prefixes/test win64' 'prefixes/test' \
+    "$@" "${winetricks}" prefix=test winecfg
+run_case prefix-only '' 'prefixes/test win64' '' \
+    "$@" "${winetricks}" prefix=test
+run_case diagnostics-with-verb '' 'prefixes/test win64' 'prefixes/test' \
+    "$@" "${winetricks}" prefix=test winecfg --gui
+run_case ordered-cli-prefixes '' '.wine win64
+prefixes/first win64
+prefixes/second win32' 'prefixes/second' \
+    "$@" "${winetricks}" arch=win64 prefix=first arch=win32 prefix=second winecfg
+
+printf '%s passed, %s failed\n' "${passed}" "${failed}"
+test "${failed}" -eq 0

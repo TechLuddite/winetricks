@@ -5520,7 +5520,15 @@ winetricks_handle_option()
         --verify) WINETRICKS_VERIFY=1 ;;
         -vv|--really-verbose) WINETRICKS_OPT_VERBOSE=2 ; set -x ;;
         -*) w_die "unknown option $1" ;;
-        prefix=*) export WINEPREFIX="${W_PREFIXES_ROOT}/${1##prefix=}" ;;
+        arch=*)
+            # Keep architecture changes in command order when running verbs.
+            [ "${_W_gui_setup}" = 1 ] || return "${FALSE}"
+            winetricks_set_winearch "${1#arch=}"
+            ;;
+        prefix=*)
+            export WINEPREFIX="${W_PREFIXES_ROOT}/${1##prefix=}"
+            _W_prefix_option=1
+            ;;
         *) return "${FALSE}" ;;
     esac
     return "${TRUE}"
@@ -5539,6 +5547,18 @@ if ! test "${WINETRICKS_LIB}"; then
     WINETRICKS_GUI=none
     # Default to a shared prefix:
     WINETRICKS_OPT_SHAREDPREFIX=${WINETRICKS_OPT_SHAREDPREFIX:-1}
+
+    # An explicit GUI request with only setup arguments can apply the
+    # architecture and prefix before Wine initializes the selected prefix.
+    _W_gui_setup=0
+    _W_prefix_option=0
+    for _W_arg; do
+        case "${_W_arg}" in
+            --gui|--gui=*) _W_gui_setup=1 ;;
+            -*|arch=*|prefix=*) ;;
+            *) _W_gui_setup=0; break ;;
+        esac
+    done
 
     # Handle options before init, to avoid starting wine for --help or --version
     while winetricks_handle_option "$1"; do
@@ -20242,6 +20262,10 @@ execute_command()
 if ! test "${WINETRICKS_LIB}"; then
     # If user opted out, save that preference now.
     winetricks_stats_save
+
+    if [ "$#" -eq 0 ] && [ "${_W_prefix_option}" = 1 ] && [ "${WINETRICKS_GUI}" = "none" ]; then
+        exit 0
+    fi
 
     # If user specifies menu on command line, execute that command, but don't commit to command-line mode
     # FIXME: this code is duplicated several times; unify it
