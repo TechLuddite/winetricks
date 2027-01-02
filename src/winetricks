@@ -2654,6 +2654,25 @@ w_workaround_wine_bug()
     return "${TRUE}"
 }
 
+# Quote literal arguments for a generated shell script.
+winetricks_shell_quote()
+{
+    while [ "$#" -gt 0 ]; do
+        _W_quote_arg=$1
+        printf "'"
+        while [ "${_W_quote_arg#*\'}" != "${_W_quote_arg}" ]; do
+            printf '%s%s' "${_W_quote_arg%%\'*}" "'\\''"
+            _W_quote_arg=${_W_quote_arg#*\'}
+        done
+        printf "%s'" "${_W_quote_arg}"
+        shift
+        if [ "$#" -gt 0 ]; then
+            printf ' '
+        fi
+    done
+    unset _W_quote_arg
+}
+
 # Function for verbs to register themselves so they show up in the menu.
 # Example:
 # w_metadata cmd dlls \
@@ -2684,8 +2703,7 @@ w_metadata()
     file="${WINETRICKS_METADATA}/${_W_category}/$1.vars"
     shift
     shift
-    # Echo arguments to file, with double quotes around the values.
-    # Used to use Perl here, but that was too slow on Cygwin.
+    # Write assignments for the metadata readers to source.
     for arg; do
         # If _W_wine_not_needed is set, we're a list command that isn't list-installed, and can ignore the installed_* errors:
         case "${arg}" in
@@ -2708,29 +2726,15 @@ w_metadata()
             media=download_manual)
                 w_die "bug: verb ${_W_md_cmd} has media=download_manual, should be manual_download";;
         esac
-        # Use longest match when stripping value,
-        # and shortest match when stripping name,
-        # so descriptions can have embedded equals signs
-        # FIXME: backslashes get interpreted here.  This screws up
-        # installed_file1 fairly often.  Fortunately, we can use forward
-        # slashes in that variable instead of backslashes.
-        echo "${arg%%=*}"=\""${arg#*=}"\"
+        printf '%s=' "${arg%%=*}"
+        winetricks_shell_quote "${arg#*=}"
+        printf '\n'
     done > "${file}"
-    echo category='"'"${_W_category}"'"' >> "${file}"
-    # If the problem described above happens, you'd see errors like this:
-    # /tmp/w.dank.4650/metadata/dlls/comctl32.vars: 6: Syntax error: Unterminated quoted string
-    # so check for lines that aren't properly quoted.
-
-    # Do sanity check unless running on Cygwin, where it's way too slow.
-    case "${W_PLATFORM}" in
-        windows_cmd)
-            ;;
-        *)
-            if grep '[^"]$' "${file}"; then
-                w_die "bug: w_metadata ${_W_md_cmd} corrupt, might need forward slashes?"
-            fi
-            ;;
-    esac
+    {
+        printf 'category='
+        winetricks_shell_quote "${_W_category}"
+        printf '\n'
+    } >> "${file}"
     unset _W_md_cmd
 
     # Restore verbosity:
@@ -2822,7 +2826,7 @@ w_do_call()
                 esac
                 # If it's a new wineprefix, give it metadata
                 if test ! -f "${WINEPREFIX}"/wrapper.cfg; then
-                    echo ww_name=\""${title}"\" > "${WINEPREFIX}"/wrapper.cfg
+                    printf 'ww_name=%s\n' "$(winetricks_shell_quote "${title}")" > "${WINEPREFIX}"/wrapper.cfg
                 fi
             ;;
         esac
@@ -3272,15 +3276,13 @@ winetricks_detect_gui()
     fi
 }
 
-winetricks_get_prefix_var()
+winetricks_get_prefix_label()
 {
     (
+        ww_name=
         # shellcheck disable=SC1090
-        . "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"
-
-        # The cryptic sed is there to turn ' into '\''
-        # shellcheck disable=SC1117
-        eval echo \$ww_"$1" | sed "s/'/'\\\''/"
+        . "${W_PREFIXES_ROOT}/$1/wrapper.cfg"
+        printf '%s (%s)' "$1" "${ww_name}"
     )
 }
 
@@ -3399,21 +3401,21 @@ winetricks_prefixmenu()
     case ${WINETRICKS_GUI} in
         zenity)
             printf %s "zenity \
-                --title '${_W_msg_title}' \
-                --text '${_W_msg_body}' \
+                --title $(winetricks_shell_quote "${_W_msg_title}") \
+                --text $(winetricks_shell_quote "${_W_msg_body}") \
                 --list \
                 --radiolist \
                 --column '' \
                 --column '' \
                 --column '' \
-                --height ${WINETRICKS_MENU_HEIGHT} \
-                --width ${WINETRICKS_MENU_WIDTH} \
+                --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                 --hide-column 2 \
-                FALSE help       '${_W_msg_help}' \
-                FALSE apps       '${_W_msg_apps}' \
-                FALSE benchmarks '${_W_msg_benchmarks}' \
-                TRUE  main       '${_W_msg_default}' \
-                FALSE mkprefix   '${_W_msg_mkprefix}' \
+                FALSE help       $(winetricks_shell_quote "${_W_msg_help}") \
+                FALSE apps       $(winetricks_shell_quote "${_W_msg_apps}") \
+                FALSE benchmarks $(winetricks_shell_quote "${_W_msg_benchmarks}") \
+                TRUE  main       $(winetricks_shell_quote "${_W_msg_default}") \
+                FALSE mkprefix   $(winetricks_shell_quote "${_W_msg_mkprefix}") \
                 " \
                 > "${WINETRICKS_WORKDIR}"/zenity.sh
 
@@ -3422,23 +3424,24 @@ winetricks_prefixmenu()
                     q="${prefix%%/dosdevices}"
                     p="${q##*/}"
                     if test -f "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"; then
-                        _W_msg_name="${p} ($(winetricks_get_prefix_var name))"
+                        _W_msg_name=$(winetricks_get_prefix_label "${p}")
                     else
                         _W_msg_name="${p}"
                     fi
-                case ${LANG} in
-                    bg*) printf %s " FALSE prefix='${p}' 'Изберете ${_W_msg_name}' " ;;
-                    zh_CN*) printf %s " FALSE prefix='${p}' '选择 ${_W_msg_name}' " ;;
-                    zh_TW*|zh_HK*) printf %s " FALSE prefix='${p}' '選擇 ${_W_msg_name}' " ;;
-                    de*) printf %s " FALSE prefix='${p}' '${_W_msg_name} auswählen' " ;;
-                    pl*) printf %s " FALSE prefix='${p}' 'Wybierz ${_W_msg_name}' " ;;
-                    pt*) printf %s " FALSE prefix='${p}' 'Selecione ${_W_msg_name}' " ;;
-                    ru*) printf %s " FALSE prefix='${p}' 'Выбрать ${_W_msg_name}' " ;;
-                    *) printf %s " FALSE prefix='${p}' 'Select ${_W_msg_name}' " ;;
-                esac
+                    case ${LANG} in
+                        bg*) _W_msg_name="Изберете ${_W_msg_name}" ;;
+                        zh_CN*) _W_msg_name="选择 ${_W_msg_name}" ;;
+                        zh_TW*|zh_HK*) _W_msg_name="選擇 ${_W_msg_name}" ;;
+                        de*) _W_msg_name="${_W_msg_name} auswählen" ;;
+                        pl*) _W_msg_name="Wybierz ${_W_msg_name}" ;;
+                        pt*) _W_msg_name="Selecione ${_W_msg_name}" ;;
+                        ru*) _W_msg_name="Выбрать ${_W_msg_name}" ;;
+                        *) _W_msg_name="Select ${_W_msg_name}" ;;
+                    esac
+                    printf ' FALSE %s ' "$(winetricks_shell_quote "prefix=${p}" "${_W_msg_name}")"
                 done >> "${WINETRICKS_WORKDIR}"/zenity.sh
             fi
-            printf %s " FALSE ${_W_cmd_unattended} '${_W_msg_unattended}'" >> "${WINETRICKS_WORKDIR}"/zenity.sh
+            printf %s " FALSE ${_W_cmd_unattended} $(winetricks_shell_quote "${_W_msg_unattended}")" >> "${WINETRICKS_WORKDIR}"/zenity.sh
 
             sh "${WINETRICKS_WORKDIR}"/zenity.sh | tr '|' ' '
             ;;
@@ -3447,28 +3450,28 @@ winetricks_prefixmenu()
             (
             printf %s "kdialog \
                 --geometry 600x400+100+100 \
-                --title '${_W_msg_title}' \
+                --title $(winetricks_shell_quote "${_W_msg_title}") \
                 --separate-output \
-                --radiolist '${_W_msg_body}' \
-                help       '${_W_msg_help}'       off \
-                benchmarks '${_W_msg_benchmarks}' off \
-                apps       '${_W_msg_apps}'       off \
-                main       '${_W_msg_default}'    on  \
-                mkprefix   '${_W_msg_mkprefix}'   off \
+                --radiolist $(winetricks_shell_quote "${_W_msg_body}") \
+                help       $(winetricks_shell_quote "${_W_msg_help}")       off \
+                benchmarks $(winetricks_shell_quote "${_W_msg_benchmarks}") off \
+                apps       $(winetricks_shell_quote "${_W_msg_apps}")       off \
+                main       $(winetricks_shell_quote "${_W_msg_default}")    on  \
+                mkprefix   $(winetricks_shell_quote "${_W_msg_mkprefix}")   off \
                 "
             if ls -d "${W_PREFIXES_ROOT}"/*/dosdevices > /dev/null 2>&1; then
                 for prefix in "${W_PREFIXES_ROOT}"/*/dosdevices; do
                     q="${prefix%%/dosdevices}"
                     p="${q##*/}"
                     if test -f "${W_PREFIXES_ROOT}/${p}/wrapper.cfg"; then
-                        _W_msg_name="${p} ($(winetricks_get_prefix_var name))"
+                        _W_msg_name=$(winetricks_get_prefix_label "${p}")
                     else
                         _W_msg_name="${p}"
                     fi
-                    printf %s "prefix='${p}' 'Select ${_W_msg_name}' off "
+                    printf '%s off ' "$(winetricks_shell_quote "prefix=${p}" "Select ${_W_msg_name}")"
                 done
             fi
-            printf %s " ${_W_cmd_unattended} '${_W_msg_unattended}' off"
+            printf %s " ${_W_cmd_unattended} $(winetricks_shell_quote "${_W_msg_unattended}") off"
             ) > "${WINETRICKS_WORKDIR}"/kdialog.sh
             sh "${WINETRICKS_WORKDIR}"/kdialog.sh
             ;;
@@ -3722,29 +3725,29 @@ winetricks_mainmenu()
         zenity)
             (
                 printf %s "zenity \
-                    --title '${_W_msg_title}' \
-                    --text '${_W_msg_body}' \
+                    --title $(winetricks_shell_quote "${_W_msg_title}") \
+                    --text $(winetricks_shell_quote "${_W_msg_body}") \
                     --list \
                     --radiolist \
                     --column '' \
                     --column '' \
                     --column '' \
-                    --height ${WINETRICKS_MENU_HEIGHT} \
-                    --width ${WINETRICKS_MENU_WIDTH} \
+                    --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                    --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                     --hide-column 2 \
-                    FALSE dlls        '${_W_msg_dlls}' \
-                    FALSE fonts       '${_W_msg_fonts}' \
-                    FALSE settings    '${_W_msg_settings}' \
-                    FALSE winecfg     '${_W_msg_winecfg}' \
-                    FALSE regedit     '${_W_msg_regedit}' \
-                    FALSE taskmgr     '${_W_msg_taskmgr}' \
-                    FALSE explorer    '${_W_msg_explorer}' \
-                    FALSE uninstaller '${_W_msg_uninstaller}' \
-                    FALSE winecmd     '${_W_msg_winecmd}' \
-                    FALSE wine_misc_exe '${_W_msg_wine_misc_exe}' \
-                    FALSE shell       '${_W_msg_shell}' \
-                    FALSE folder      '${_W_msg_folder}' \
-                    FALSE annihilate  '${_W_msg_annihilate}' \
+                    FALSE dlls        $(winetricks_shell_quote "${_W_msg_dlls}") \
+                    FALSE fonts       $(winetricks_shell_quote "${_W_msg_fonts}") \
+                    FALSE settings    $(winetricks_shell_quote "${_W_msg_settings}") \
+                    FALSE winecfg     $(winetricks_shell_quote "${_W_msg_winecfg}") \
+                    FALSE regedit     $(winetricks_shell_quote "${_W_msg_regedit}") \
+                    FALSE taskmgr     $(winetricks_shell_quote "${_W_msg_taskmgr}") \
+                    FALSE explorer    $(winetricks_shell_quote "${_W_msg_explorer}") \
+                    FALSE uninstaller $(winetricks_shell_quote "${_W_msg_uninstaller}") \
+                    FALSE winecmd     $(winetricks_shell_quote "${_W_msg_winecmd}") \
+                    FALSE wine_misc_exe $(winetricks_shell_quote "${_W_msg_wine_misc_exe}") \
+                    FALSE shell       $(winetricks_shell_quote "${_W_msg_shell}") \
+                    FALSE folder      $(winetricks_shell_quote "${_W_msg_folder}") \
+                    FALSE annihilate  $(winetricks_shell_quote "${_W_msg_annihilate}") \
                 "
             ) > "${WINETRICKS_WORKDIR}"/zenity.sh
 
@@ -3820,136 +3823,136 @@ winetricks_settings_menu()
         zenity)
             case ${LANG} in
                 bg*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Настройка \
                         --column Описание \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 da*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Pakke \
                         --column Navn \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 de*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Einstellung \
                         --column Name \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 fr*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --cancel-label 'Revenir en arrière' \
                         --list \
                         --checklist \
                         --column '' \
                         --column Paramètres \
                         --column Titre \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 pl*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Ustawienie \
                         --column Nazwa \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 pt*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Configuração \
                         --column Título \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 ru*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Установка \
                         --column Имя \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 uk*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Установка \
                         --column Назва \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 zh_CN*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column 设置 \
                         --column 标题 \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 zh_TW*|zh_HK*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column 設定 \
                         --column 標題 \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
                 *) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
                         --column Setting \
                         --column Title \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                     ;;
             esac > "${WINETRICKS_WORKDIR}"/zenity.sh
@@ -4000,9 +4003,7 @@ winetricks_settings_menu()
                     esac
 
                     # End of code
-                    printf "%s %s %s %s" " " FALSE \
-                            "${code}" \
-                            "\"${title}\""
+                    printf ' %s' "$(winetricks_shell_quote FALSE "${code}" "${title}")"
                 )
             done >> "${WINETRICKS_WORKDIR}"/zenity.sh
 
@@ -4011,8 +4012,8 @@ winetricks_settings_menu()
 
         kdialog)
             (
-                printf %s "kdialog --geometry 600x400+100+100 --title '${_W_msg_title}' --separate-output --checklist '${_W_msg_body}' "
-                winetricks_list_all | sed 's/\([^ ]*\)  *\(.*\)/\1 "\1 - \2" off /' | tr '\012' ' '
+                printf %s "kdialog --geometry 600x400+100+100 --title $(winetricks_shell_quote "${_W_msg_title}") --separate-output --checklist $(winetricks_shell_quote "${_W_msg_body}") "
+                winetricks_list_all kdialog
             ) > "${WINETRICKS_WORKDIR}"/kdialog.sh
 
             sh "${WINETRICKS_WORKDIR}"/kdialog.sh
@@ -4077,8 +4078,8 @@ winetricks_showmenu()
         zenity)
             case ${LANG} in
                 bg*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4088,13 +4089,13 @@ winetricks_showmenu()
                         --column Година \
                         --column Източник \
                         --column Състояние \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 da*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4104,13 +4105,13 @@ winetricks_showmenu()
                         --column År \
                         --column Medie \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 de*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4120,13 +4121,13 @@ winetricks_showmenu()
                         --column Jahr \
                         --column Media \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 fr*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4136,13 +4137,13 @@ winetricks_showmenu()
                         --column Année \
                         --column Media \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 pl*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4152,13 +4153,13 @@ winetricks_showmenu()
                         --column Rok \
                         --column Media \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 pt*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4168,13 +4169,13 @@ winetricks_showmenu()
                         --column Ano \
                         --column Mídia \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 ru*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4184,13 +4185,13 @@ winetricks_showmenu()
                         --column Год \
                         --column Источник \
                         --column Статус \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 uk*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4200,13 +4201,13 @@ winetricks_showmenu()
                         --column Рік \
                         --column Медіа \
                         --column Статус \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 zh_CN*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4216,13 +4217,13 @@ winetricks_showmenu()
                         --column 发行年份 \
                         --column 媒体 \
                         --column 状态 \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 zh_TW*|zh_HK*) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4232,13 +4233,13 @@ winetricks_showmenu()
                         --column 發行年份 \
                         --column 媒體 \
                         --column 狀態 \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
                 *) printf %s "zenity \
-                        --title '${_W_msg_title}' \
-                        --text '${_W_msg_body}' \
+                        --title $(winetricks_shell_quote "${_W_msg_title}") \
+                        --text $(winetricks_shell_quote "${_W_msg_body}") \
                         --list \
                         --checklist \
                         --column '' \
@@ -4248,8 +4249,8 @@ winetricks_showmenu()
                         --column Year \
                         --column Media \
                         --column Status \
-                        --height ${WINETRICKS_MENU_HEIGHT} \
-                        --width ${WINETRICKS_MENU_WIDTH} \
+                        --height $(winetricks_shell_quote "${WINETRICKS_MENU_HEIGHT}") \
+                        --width $(winetricks_shell_quote "${WINETRICKS_MENU_WIDTH}") \
                         "
                         ;;
             esac > "${WINETRICKS_WORKDIR}"/zenity.sh
@@ -4275,14 +4276,8 @@ winetricks_showmenu()
                         title=$(printf "%s" "${title}" | head -c 95)
                         title="${title} ..."
                     fi
-                    printf %s " ${installed} \
-                        ${code} \
-                        \"${title}\" \
-                        \"${publisher}\" \
-                        \"${year}\" \
-                        \"${media}\" \
-                        \"${flags}\" \
-                    "
+                    printf ' %s' "$(winetricks_shell_quote "${installed}" "${code}" "${title}" \
+                        "${publisher}" "${year}" "${media}" "${flags}")"
                 )
             done >> "${WINETRICKS_WORKDIR}"/zenity.sh
 
@@ -4295,8 +4290,8 @@ winetricks_showmenu()
 
         kdialog)
             (
-                printf %s "kdialog --geometry 600x400+100+100 --title '${_W_msg_title}' --separate-output --checklist '${_W_msg_body}' "
-                winetricks_list_all | sed 's/\([^ ]*\)  *\(.*\)/\1 "\1 - \2" off /' | tr '\012' ' '
+                printf %s "kdialog --geometry 600x400+100+100 --title $(winetricks_shell_quote "${_W_msg_title}") --separate-output --checklist $(winetricks_shell_quote "${_W_msg_body}") "
+                winetricks_list_all kdialog
             ) > "${WINETRICKS_WORKDIR}"/kdialog.sh
 
             sh "${WINETRICKS_WORKDIR}"/kdialog.sh
@@ -4504,10 +4499,16 @@ winetricks_list_all()
         winetricks_is_cached "${code}" && winetricks_append_to_flags "${_W_cached}"
         test "${flags}" && flags="[${flags}]"
 
-        if ! test "${year}" && ! test "${publisher}"; then
-            printf "%-24s %s %s\\n" "${code}" "${title}" "${flags}"
+        if [ -n "${year}${publisher}" ]; then
+            title="${title} (${publisher}, ${year})"
+        fi
+
+        # The GUI needs each description as one argument, including embedded newlines.
+        if [ "${1:-}" = kdialog ]; then
+            winetricks_shell_quote "${code}" "${code} - ${title} ${flags}" off
+            printf ' '
         else
-            printf "%-24s %s (%s, %s) %s\\n" "${code}" "${title}" "${publisher}" "${year}" "${flags}"
+            printf '%-24s %s %s\n' "${code}" "${title}" "${flags}"
         fi
         )
     done

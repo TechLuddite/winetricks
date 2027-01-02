@@ -1,0 +1,100 @@
+#!/bin/sh
+# Exercise winetricks_showmenu without starting Wine or a GUI.
+
+set -e
+
+test_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/winetricks-showmenu.XXXXXXXX")
+trap 'rm -rf "${tmpdir}"' EXIT
+trap 'exit 1' HUP INT TERM
+
+export TMPDIR="${tmpdir}" WINETRICKS_LIB=1 LANG=C LC_ALL=C
+unset DISPLAY WAYLAND_DISPLAY
+
+# Load the library functions without registering every built-in verb.
+sed '/^winetricks_install_app()/,$d' "${test_dir}/../src/winetricks" > "${tmpdir}/library"
+# shellcheck disable=SC1091
+. "${tmpdir}/library"
+
+WINETRICKS_WORKDIR="${tmpdir}/work"
+WINETRICKS_METADATA="${tmpdir}/metadata"
+export WINETRICKS_CURMENU=dlls WINETRICKS_MENU_HEIGHT=400 WINETRICKS_MENU_WIDTH=600
+export W_CACHE="${tmpdir}/cache"
+export DIALOG_ARGS="${tmpdir}/args" COMMAND_RAN="${tmpdir}/command-ran"
+mkdir "${WINETRICKS_WORKDIR}" "${WINETRICKS_METADATA}" "${WINETRICKS_METADATA}/dlls" "${tmpdir}/bin"
+
+cat > "${tmpdir}/bin/zenity" <<'STUB'
+#!/bin/sh
+printf '%s\000' "$@" > "${DIALOG_ARGS}"
+printf '%s\n' example
+STUB
+cp "${tmpdir}/bin/zenity" "${tmpdir}/bin/kdialog"
+cat > "${tmpdir}/bin/touch" <<'STUB'
+#!/bin/sh
+: > "${COMMAND_RAN}"
+STUB
+chmod +x "${tmpdir}/bin/zenity" "${tmpdir}/bin/kdialog" "${tmpdir}/bin/touch"
+
+# Run generated commands with the same shell used to launch this test, if given.
+ln -s "$(command -v "${1:-sh}")" "${tmpdir}/bin/sh"
+export PATH="${tmpdir}/bin:${PATH}"
+
+check_menu()
+{
+    WINEPREFIX="/tmp/$1"
+    description=$2
+    expected_title="Winetricks - current prefix is \"${WINEPREFIX}\""
+    body='Which package(s) would you like to install?'
+
+    # Supply an independently quoted metadata fixture to isolate menu rendering.
+    escaped=$(printf '%s\n' "${description}" | sed -e "s/'/'\\\\''/g" -e "\$s/\$/'/")
+    printf "title='%s\npublisher='Publisher'\nyear='2027'\nmedia='download'\n" "${escaped}" \
+        > "${WINETRICKS_METADATA}/dlls/example.vars"
+
+    for WINETRICKS_GUI in zenity kdialog; do
+        rm -f "${DIALOG_ARGS}"
+        case ${WINETRICKS_GUI} in
+            zenity)
+                expected_selection='example '
+                printf '%s\000' --title "${expected_title}" --text "${body}" --list --checklist \
+                    --column '' --column Package --column Title --column Publisher --column Year \
+                    --column Media --column Status --height 400 --width 600 \
+                    FALSE example "${description}" Publisher 2027 download '' > "${tmpdir}/expected"
+                ;;
+            kdialog)
+                expected_selection=example
+                printf '%s\000' --geometry 600x400+100+100 --title "${expected_title}" \
+                    --separate-output --checklist "${body}" \
+                    example "example - ${description} (Publisher, 2027) [downloadable]" off > "${tmpdir}/expected"
+                ;;
+        esac
+
+        winetricks_showmenu > "${tmpdir}/selection" 2> "${tmpdir}/stderr" || :
+        if [ -s "${tmpdir}/stderr" ] || ! cmp -s "${tmpdir}/expected" "${DIALOG_ARGS}" ||
+            [ -e "${COMMAND_RAN}" ] || [ "$(cat "${tmpdir}/selection")" != "${expected_selection}" ]; then
+            printf '%s (%s): dialog arguments or selection differed\n' "${WINETRICKS_GUI}" "${case_number}" >&2
+            cat "${tmpdir}/stderr" >&2
+            if [ ! -e "${DIALOG_ARGS}" ]; then
+                printf '%s was never invoked\n' "${WINETRICKS_GUI}" >&2
+            fi
+            failures=$((failures + 1))
+        fi
+        checks=$((checks + 1))
+    done
+}
+
+failures=0
+checks=0
+case_number=1
+check_menu "Alex's Wine" "Plain description"
+# The following shell syntax is literal test data.
+# shellcheck disable=SC2016
+for value in "Alex's Wine" "a'b'c" "'" "''" '"' "\\" '$VAR' '$HOME' \
+    '$(touch /tmp/pwn)' '`touch /tmp/pwn`' 'two words' "$(printf 'line\twith\ttabs\nsecond line')" \
+    'ends with a newline
+' plain; do
+    case_number=$((case_number + 1))
+    check_menu "${value}" "${value}"
+done
+printf '%s/%s showmenu checks passed\n' "$((checks - failures))" "${checks}"
+[ "${failures}" -eq 0 ]
