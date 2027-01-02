@@ -4586,6 +4586,16 @@ winetricks_set_winearch()
     fi
 }
 
+# Die if the last Wine command, whose stderr is in early_wine.err.txt, was refused because of WINEARCH=win32.
+# New-style WoW64 supports neither creating nor using 32-bit wineprefixes.
+# Rely on Wine's own message: the file arch of the binaries can't reliably tell new-style from classic WoW64 here.
+winetricks_check_win32_supported()
+{
+    if [ "${WINEARCH}" = "win32" ] && grep -q "not supported in wow64 mode" "${W_TMP_EARLY}"/early_wine.err.txt; then
+        w_die "A 32-bit WINEPREFIX was requested (WINEARCH=win32 or arch=32), but ${WINE} uses Wine's new-style WoW64 mode, which does not support 32-bit prefixes. Either use a 64-bit prefix (unset WINEARCH, or use arch=64), or use a Wine build with classic WoW64 or 32-bit only support. WINEPREFIX was \"${WINEPREFIX}\"."
+    fi
+}
+
 # Usage: winetricks_set_wineprefix [bottlename]
 # Bottlename must not contain spaces, slashes, or other special characters
 # If bottlename is omitted, the default bottle (~/.wine) is used.
@@ -4620,14 +4630,28 @@ winetricks_set_wineprefix()
 
     if [ ! -d "${WINEPREFIX}" ] && [ -n "${WINEARCH}" ]; then
         w_info "Creating WINEPREFIX \"${WINEPREFIX}\" with WINEARCH=${WINEARCH}"
-        "${WINE}" wineboot
+        "${WINE}" wineboot 2> "${W_TMP_EARLY}"/early_wine.err.txt
+        _W_wineboot_status=$?
         # apparently wineboot doesn't wait for the prefix to be ready
         # (to reproduce, run 'wine wineboot ; ls ~/.wine' it will often return before the .reg files are present
         "${WINESERVER}" -w
+        cat "${W_TMP_EARLY}"/early_wine.err.txt >&2
+
+        if [ "${_W_wineboot_status}" -ne 0 ]; then
+            # Without system.reg the prefix has no arch yet. Don't leave it behind, or the next run
+            # would treat it as an existing prefix.
+            if [ -d "${WINEPREFIX}" ] && [ ! -f "${WINEPREFIX}/system.reg" ]; then
+                rm -rf "${WINEPREFIX}"
+            fi
+            winetricks_check_win32_supported
+            w_die "Creating WINEPREFIX \"${WINEPREFIX}\" with WINEARCH=${WINEARCH} failed: ${WINE} wineboot returned status ${_W_wineboot_status}, error message \"$(cat "${W_TMP_EARLY}"/early_wine.err.txt)\""
+        fi
+        unset _W_wineboot_status
     fi
 
     # Make sure the prefix is initialized:
     w_try winetricks_early_wine cmd /c "echo init" > /dev/null 2>&1
+    winetricks_check_win32_supported
 
     if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && grep -q "Bad CPU type in executable" "${W_TMP_EARLY}"/early_wine.err.txt; then
         # FIXME: this should really go in w_warn()/winetricks_detect_gui()
