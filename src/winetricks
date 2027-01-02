@@ -4329,25 +4329,59 @@ winetricks_metadata_exists()
 # You must have already loaded its metadata before calling
 winetricks_is_cached()
 {
-    # FIXME: also check file2... if given
-    # https://github.com/Winetricks/winetricks/issues/989
+    # PowerShell Core downloads one MSI. With no known architecture, accept either.
+    # The wrapper always needs its 32-bit executable and profile.
+    # file1, file2, and file3 come from the sourced metadata.
     # shellcheck disable=SC2154
-    _W_path="${W_CACHE}/$1/${file1}"
-    case "${_W_path}" in
-        *..*)
-            # Remove /foo/.. so verbs that don't have their own cache directories
-            # can refer to siblings
-            _W_path="$(echo "${_W_path}" | sed 's,/[^/]*/\.\.,,')"
+    case "$1:${W_ARCH:-${WINEARCH}}" in
+        powershell_core:win32) set -- "$1" "${file1}" ;;
+        powershell_core:win64) set -- "$1" "${file2}" ;;
+        powershell_core:*)
+            if test -f "${W_CACHE}/$1/${file1}" || test -f "${W_CACHE}/$1/${file2}"; then
+                return "${TRUE}"
+            fi
+            return "${FALSE}"
+            ;;
+        powershell:win32|powershell:) set -- "$1" "${file1}" "${file3}" ;;
+        *)
+            # Preserve each filename as a single argument, including spaces.
+            _W_file_index=1
+            while test "${_W_file_index}" -le 25; do
+                eval '_W_cache_file=${file'"${_W_file_index}"'-}'
+                if test -n "${_W_cache_file}"; then
+                    set -- "$@" "${_W_cache_file}"
+                fi
+                _W_file_index=$((_W_file_index + 1))
+            done
+            unset _W_file_index _W_cache_file
             ;;
     esac
 
-    if test -f "${_W_path}"; then
-        unset _W_path
-        return "${TRUE}"
+    _W_cache_dir="${W_CACHE}/$1"
+    shift
+    if test "$#" -eq 0; then
+        unset _W_cache_dir
+        return "${FALSE}"
     fi
 
-    unset _W_path
-    return "${FALSE}"
+    for _W_cache_file; do
+        _W_path="${_W_cache_dir}/${_W_cache_file}"
+        case "${_W_path}" in
+            *..*)
+                # Remove /foo/.. so verbs that don't have their own cache directories
+                # can refer to siblings
+                _W_path="$(echo "${_W_path}" | sed 's,/[^/]*/\.\.,,')"
+                ;;
+        esac
+
+        if ! test -f "${_W_path}"; then
+            unset _W_cache_dir _W_cache_file _W_path
+            return "${FALSE}"
+        fi
+    done
+
+    unset _W_cache_dir _W_cache_file _W_path
+    return "${TRUE}"
 }
 
 # Returns true if given verb has been installed
