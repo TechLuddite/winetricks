@@ -176,6 +176,10 @@ XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 W_COUNTRY=""
 W_PREFIXES_ROOT="${WINE_PREFIXES:-${XDG_DATA_HOME}/wineprefixes}"
 
+# Set to 1 by --gui, --gui=OPT, and the no-argument GUI menu.
+# Empty means w_warn must not open a blocking dialog on a terminal.
+W_OPT_GUI=""
+
 # For temp files before $WINEPREFIX is available:
 if [ -x "$(command -v mktemp 2>/dev/null)" ] ; then
     W_TMP_EARLY="$(mktemp -d "${TMPDIR:-/tmp}/winetricks.XXXXXXXX")"
@@ -259,6 +263,21 @@ w_warn()
     # If $WINETRICKS_SUPER_QUIET is set, w_warn is a no-op:
     if [ -z "${WINETRICKS_SUPER_QUIET}" ] ; then
         printf '%s\nwarning: %b\n%s\n' "${W_TEXT_LINE}" "${*}" "${W_TEXT_LINE}" >&2
+    fi
+
+    # A blocking error dialog has no timeout, so a terminal run waits until
+    # the user dismisses it. Skip that dialog when stdout or stderr is a
+    # terminal unless --gui asked for GUI diagnostics.
+    # POSIX test -t is true only when that fd is open and associated with a
+    # terminal. A pipe or a regular file is not a terminal, so a pure GUI
+    # launch with no tty still shows the dialog.
+    # Unattended mode uses a timed zenity dialog or a passive kdialog
+    # popup, which does not wait for a click.
+    if [ -z "${W_OPT_UNATTENDED}" ] && [ -z "${W_OPT_GUI}" ]; then
+        if [ -t 1 ] || [ -t 2 ]; then
+            unset _W_timeout
+            return
+        fi
     fi
 
     # kdialog doesn't allow a timeout unless you use --passivepopup
@@ -3232,6 +3251,10 @@ winetricks_early_wine_arch()
 
 winetricks_detect_gui()
 {
+    # --gui, --gui=OPT, and the no-argument GUI menu all call this.
+    # Remember it so w_warn still opens a dialog on a terminal.
+    W_OPT_GUI=1
+
     if [ "$1" != "--gui" ] ; then
         if [ "$1" = "kdialog" ] ; then
             test -x "$(command -v kdialog 2>/dev/null)" || w_die "--gui=kdialog was used, but kdialog is not installed"
