@@ -1743,12 +1743,18 @@ w_download_to()
 
             # downloaded successfully, exit from loop
             break
-        elif test ${tries} = 2; then
-            test -f "${_W_file}" && rm "${_W_file}"
-            w_die "Downloading ${_W_url} failed"
         fi
-        # Download from the Wayback Machine on second try
-        _W_url="https://web.archive.org/web/2000/${_W_url}"
+
+        # Only try the Wayback Machine if the URL is not already a snapshot.
+        case "${tries}:${_W_url}" in
+            2:*|*:http://web.archive.org/web/*|*:https://web.archive.org/web/*)
+                test -f "${_W_file}" && rm "${_W_file}"
+                w_die "Downloading ${_W_url} failed"
+                ;;
+            *)
+                _W_url="https://web.archive.org/web/2000/${_W_url}"
+                ;;
+        esac
     done
 
     if test "${_W_sum}" && test ! "${checksum_ok}"; then

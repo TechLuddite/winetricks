@@ -1,0 +1,86 @@
+#!/bin/sh
+# Exercise w_download_to without starting Winetricks or invoking a downloader.
+# The extracted function calls the stubs and reads the test configuration.
+# shellcheck disable=SC2034,SC2329
+set -e
+
+source_file=${1:-src/winetricks}
+test_dir=$(mktemp -d)
+trap 'rm -rf "${test_dir}"' 0
+
+sed -n '/^w_download_to()$/,/^}$/p' "${source_file}" > "${test_dir}/download.sh"
+# shellcheck source=/dev/null
+. "${test_dir}/download.sh"
+
+winetricks_download_setup() {
+    WINETRICKS_DOWNLOADER=curl
+    WINETRICKS_DOWNLOADER_TIMEOUT=1
+    WINETRICKS_DOWNLOADER_RETRIES=0
+    W_BROWSERAGENT=
+    torify=
+}
+
+w_get_shatype() { :; }
+w_try_mkdir() { mkdir -p "$1"; }
+w_try_cd() { cd "$1" || exit 1; }
+winetricks_dl_warning() { :; }
+w_die() { printf '%s\n' "$*" >&2; exit 1; }
+
+curl() {
+    for url; do
+        :
+    done
+    printf '%s\n' "${url}" >> "${test_dir}/attempts"
+    if [ "${url}" = "${successful_url}" ]; then
+        printf '%s\n' payload > artifact
+        return 0
+    fi
+    : > artifact
+    return 22
+}
+
+check_download() {
+    name=$1
+    input_url=$2
+    successful_url=$3
+    shift 3
+    : > "${test_dir}/attempts"
+    printf '%s\n' "$@" > "${test_dir}/expected"
+    cache_dir="${test_dir}/${name}"
+    status=0
+    (w_download_to "${cache_dir}" "${input_url}" "" artifact "") \
+        > "${test_dir}/stdout" 2> "${test_dir}/stderr" || status=$?
+
+    if ! diff -u "${test_dir}/expected" "${test_dir}/attempts"; then
+        printf '%s\n' "${name}: unexpected download URLs" >&2
+        return 1
+    fi
+    if [ -n "${successful_url}" ]; then
+        if [ "${status}" -ne 0 ] || [ ! -s "${cache_dir}/artifact" ]; then
+            printf '%s\n' "${name}: expected a successful download" >&2
+            return 1
+        fi
+    elif [ "${status}" -ne 1 ] || [ -f "${cache_dir}/artifact" ]; then
+        printf '%s\n' "${name}: expected failure and partial file cleanup" >&2
+        return 1
+    elif ! grep -Fxq "Downloading ${input_url} failed" "${test_dir}/stderr"; then
+        printf '%s\n' "${name}: expected an error for the original URL" >&2
+        return 1
+    fi
+    printf '%s\n' "${name}: passed"
+}
+
+url=https://example.invalid/file
+fallback=https://web.archive.org/web/2000/${url}
+archived_http=http://web.archive.org/web/20171225132744if_/${url}
+archived_https=https://web.archive.org/web/20171225132744if_/${url}
+
+unset WINETRICKS_NO_ARCHIVE_ORG
+result=0
+check_download ordinary "${url}" "${fallback}" "${url}" "${fallback}" || result=1
+check_download archived-http "${archived_http}" "" "${archived_http}" || result=1
+check_download archived-https "${archived_https}" "" "${archived_https}" || result=1
+check_download archived-success "${archived_https}" "${archived_https}" "${archived_https}" || result=1
+WINETRICKS_NO_ARCHIVE_ORG=1
+check_download disabled "${url}" "" "${url}" || result=1
+exit "${result}"
